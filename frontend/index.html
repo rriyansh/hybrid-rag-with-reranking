@@ -2,63 +2,218 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <title>Hybrid-Search Enterprise RAG Pipeline</title>
-  <link href="https://fonts.googleapis.com/css2?family=Google+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+  <title>Hybrid-Search Enterprise RAG — 3D Pipeline</title>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&display=swap" rel="stylesheet">
   <style>
-    * { box-sizing: border-box; font-family: 'Google Sans', sans-serif; }
-    body { background: #000; color: #fff; margin: 0; padding: 32px; display: flex; gap: 24px; height: 100vh; }
-    .panel { border: 1px solid #333; border-radius: 8px; padding: 20px; display: flex; flex-direction: column; }
-    .left { width: 45%; }
-    .right { width: 55%; overflow-y: auto; }
-    h2 { margin-top: 0; font-size: 18px; border-bottom: 1px solid #222; padding-bottom: 12px; }
-    .upload-box { display: flex; gap: 10px; margin-bottom: 20px; }
-    input[type="file"], input[type="text"] {
-      background: #111; border: 1px solid #444; color: #fff; padding: 10px; border-radius: 6px; flex: 1;
+    * { box-sizing: border-box; font-family: 'DM Sans', sans-serif; }
+    body {
+      margin: 0; padding: 24px; height: 100vh; overflow: hidden;
+      background: radial-gradient(circle at 20% 20%, #0f172a 0%, #05070d 60%, #000 100%);
+      color: #f8fafc; display: flex; gap: 24px;
     }
+
+    /* Left Workspace */
+    .workspace {
+      width: 38%; background: rgba(15, 23, 42, 0.75); backdrop-filter: blur(16px);
+      border: 1px solid rgba(148, 163, 184, 0.15); border-radius: 16px;
+      padding: 22px; display: flex; flex-direction: column;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
+    }
+    .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+    .header h1 { font-size: 20px; margin: 0; background: linear-gradient(90deg, #38bdf8, #818cf8); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+    .badge { font-size: 12px; padding: 4px 10px; border-radius: 20px; background: rgba(56, 189, 248, 0.15); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.3); }
+    .badge.ready { background: rgba(16, 185, 129, 0.15); color: #34d399; border-color: rgba(16, 185, 129, 0.4); }
+
+    .upload-card {
+      background: rgba(30, 41, 59, 0.6); border: 1px dashed rgba(99, 102, 241, 0.4);
+      border-radius: 12px; padding: 14px; display: flex; gap: 10px; align-items: center; margin-bottom: 16px;
+    }
+    input[type="file"] { color: #cbd5e1; font-size: 13px; flex: 1; }
     button {
-      background: #fff; color: #000; border: none; padding: 10px 18px; border-radius: 6px; font-weight: 500; cursor: pointer;
+      background: linear-gradient(135deg, #3b82f6, #6366f1); color: #fff; border: none;
+      padding: 10px 18px; border-radius: 10px; font-weight: 700; font-size: 13px; cursor: pointer;
+      box-shadow: 0 4px 15px rgba(99, 102, 241, 0.4); transition: transform 0.2s, box-shadow 0.2s;
     }
-    button:hover { background: #ddd; }
-    #chat-box { flex: 1; overflow-y: auto; border: 1px solid #222; padding: 14px; border-radius: 6px; margin-bottom: 14px; }
-    .msg { margin-bottom: 14px; line-height: 1.5; }
-    .user { color: #aaa; }
-    .bot { color: #fff; }
-    .log-item { border-left: 2px solid #fff; padding: 8px 12px; margin-bottom: 10px; background: #0a0a0a; font-size: 13px; }
-    .step-title { font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 4px; }
-    .step-detail { color: #bbb; font-family: monospace; white-space: pre-wrap; }
+    button:hover { transform: translateY(-2px); box-shadow: 0 6px 20px rgba(99, 102, 241, 0.6); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+
+    #chat-box {
+      flex: 1; overflow-y: auto; padding: 14px; border-radius: 12px;
+      background: rgba(2, 6, 23, 0.6); border: 1px solid rgba(51, 65, 85, 0.5);
+      margin-bottom: 14px; display: flex; flex-direction: column; gap: 12px;
+    }
+    .msg { padding: 10px 14px; border-radius: 12px; max-width: 88%; line-height: 1.5; font-size: 14px; }
+    .msg.user { align-self: flex-end; background: linear-gradient(135deg, #2563eb, #4f46e5); color: #fff; }
+    .msg.bot { align-self: flex-start; background: rgba(30, 41, 59, 0.9); border: 1px solid rgba(148, 163, 184, 0.2); color: #e2e8f0; }
+
+    .input-row { display: flex; gap: 10px; }
+    input[type="text"] {
+      flex: 1; background: rgba(15, 23, 42, 0.9); border: 1px solid rgba(99, 102, 241, 0.4);
+      color: #fff; padding: 12px 14px; border-radius: 10px; font-size: 14px; outline: none;
+    }
+
+    /* Right 3D Visualizer Panel */
+    .visualizer {
+      width: 62%; display: flex; flex-direction: column; gap: 18px; perspective: 1200px;
+    }
+
+    .stage-title { font-size: 14px; font-weight: 700; color: #94a3b8; letter-spacing: 1px; text-transform: uppercase; }
+
+    /* 3D Pipeline Nodes Grid */
+    .pipeline-3d {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px;
+      transform-style: preserve-3d;
+    }
+    .node-3d {
+      background: linear-gradient(145deg, rgba(30, 41, 59, 0.85), rgba(15, 23, 42, 0.95));
+      border: 1px solid rgba(148, 163, 184, 0.18); border-radius: 14px; padding: 16px;
+      transform: rotateX(6deg) rotateY(-4deg); transition: all 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+      box-shadow: 0 12px 24px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+      position: relative; overflow: hidden;
+    }
+    .node-3d.active {
+      transform: rotateX(0deg) rotateY(0deg) translateZ(18px) scale(1.03);
+      border-color: var(--glow);
+      box-shadow: 0 0 28px var(--glow-soft), 0 15px 35px rgba(0, 0, 0, 0.7);
+    }
+    .node-3d::before {
+      content: ""; position: absolute; top: 0; left: 0; width: 100%; height: 3px; background: var(--glow);
+    }
+    .node-label { font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--glow); margin-bottom: 4px; }
+    .node-name { font-size: 16px; font-weight: 700; margin-bottom: 6px; }
+    .node-stat { font-size: 12px; color: #94a3b8; min-height: 18px; }
+
+    /* 3D Vector Bars Visualization */
+    .vector-box {
+      background: rgba(15, 23, 42, 0.75); border: 1px solid rgba(56, 189, 248, 0.25);
+      border-radius: 14px; padding: 14px 18px; display: flex; align-items: center; justify-content: space-between;
+    }
+    .bars { display: flex; align-items: flex-end; gap: 6px; height: 42px; }
+    .bar {
+      width: 10px; border-radius: 4px; background: linear-gradient(180deg, #38bdf8, #818cf8);
+      height: 8px; transition: height 0.4s ease;
+    }
+
+    /* Live Telemetry Console */
+    .telemetry {
+      flex: 1; background: rgba(2, 6, 23, 0.85); border: 1px solid rgba(148, 163, 184, 0.15);
+      border-radius: 14px; padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px;
+    }
+    .log-card {
+      background: rgba(15, 23, 42, 0.9); border-left: 4px solid #38bdf8;
+      padding: 10px 14px; border-radius: 8px; font-size: 13px; animation: slideIn 0.25s ease;
+    }
+    .log-card.rerank { border-left-color: #f59e0b; }
+    .log-card.embed { border-left-color: #a855f7; }
+    .log-card.done { border-left-color: #10b981; }
+    .log-card.err { border-left-color: #ef4444; }
+    .log-head { font-weight: 700; color: #f8fafc; margin-bottom: 4px; font-size: 12px; }
+    .log-body { color: #94a3b8; font-family: monospace; font-size: 12px; white-space: pre-wrap; }
+
+    @keyframes slideIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
   </style>
 </head>
 <body>
 
-  <div class="panel left">
-    <h2>Hybrid RAG Workspace</h2>
-    <div class="upload-box">
-      <input type="file" id="pdfFile" accept=".pdf" />
-      <button onclick="uploadPDF()">Index PDF</button>
+  <div class="workspace">
+    <div class="header">
+      <h1>Hybrid RAG Studio</h1>
+      <span id="statusBadge" class="badge">No PDF Indexed</span>
     </div>
 
-    <div id="chat-box"></div>
+    <div class="upload-card">
+      <input type="file" id="pdfFile" accept=".pdf" />
+      <button id="uploadBtn" onclick="uploadPDF()">Index PDF</button>
+    </div>
 
-    <div class="upload-box" style="margin-bottom:0;">
-      <input type="text" id="queryInput" placeholder="Ask something from your document..." onkeypress="if(event.key==='Enter') askQuery()" />
-      <button onclick="askQuery()">Send</button>
+    <div id="chat-box">
+      <div class="msg bot">Welcome! Pehle ek PDF upload karke <b>Index PDF</b> dabayein. Right side mein aapko live 3D vector embedding, retrieval aur token metrics dikhenge.</div>
+    </div>
+
+    <div class="input-row">
+      <input type="text" id="queryInput" placeholder="Apne document se kuch poochein..." onkeypress="if(event.key==='Enter') askQuery()" />
+      <button id="sendBtn" onclick="askQuery()">Send</button>
     </div>
   </div>
 
-  <div class="panel right">
-    <h2>Live Execution Telemetry (A to Z)</h2>
-    <div id="logs"></div>
+  <div class="visualizer">
+    <div class="stage-title">3D Architecture Pipeline (Live Execution)</div>
+
+    <div class="pipeline-3d">
+      <div class="node-3d" id="node-ingest" style="--glow:#38bdf8; --glow-soft:rgba(56,189,248,0.35);">
+        <div class="node-label">Stage 01</div>
+        <div class="node-name">PDF Chunking</div>
+        <div class="node-stat" id="stat-ingest">Waiting for PDF...</div>
+      </div>
+
+      <div class="node-3d" id="node-embed" style="--glow:#a855f7; --glow-soft:rgba(168,85,247,0.35);">
+        <div class="node-label">Stage 02</div>
+        <div class="node-name">Vector DB (Qdrant)</div>
+        <div class="node-stat" id="stat-embed">1536-dim Embeddings</div>
+      </div>
+
+      <div class="node-3d" id="node-bm25" style="--glow:#ec4899; --glow-soft:rgba(236,72,153,0.35);">
+        <div class="node-label">Stage 03</div>
+        <div class="node-name">BM25 Lexical Index</div>
+        <div class="node-stat" id="stat-bm25">Exact Keyword Map</div>
+      </div>
+
+      <div class="node-3d" id="node-hybrid" style="--glow:#6366f1; --glow-soft:rgba(99,102,241,0.35);">
+        <div class="node-label">Stage 04</div>
+        <div class="node-name">Hybrid Retrieval</div>
+        <div class="node-stat" id="stat-hybrid">Dense + Sparse Fusion</div>
+      </div>
+
+      <div class="node-3d" id="node-rerank" style="--glow:#f59e0b; --glow-soft:rgba(245,158,11,0.35);">
+        <div class="node-label">Stage 05</div>
+        <div class="node-name">FlashRank Reranker</div>
+        <div class="node-stat" id="stat-rerank">Cross-Encoder Scoring</div>
+      </div>
+
+      <div class="node-3d" id="node-llm" style="--glow:#10b981; --glow-soft:rgba(16,185,129,0.35);">
+        <div class="node-label">Stage 06</div>
+        <div class="node-name">GPT-4o-mini Output</div>
+        <div class="node-stat" id="stat-llm">Tokens: 0</div>
+      </div>
+    </div>
+
+    <div class="vector-box">
+      <div>
+        <div style="font-size:13px; font-weight:700; color:#38bdf8;">Live Vector Embedding Tensor Preview (1536 Dimensions)</div>
+        <div style="font-size:12px; color:#94a3b8;" id="vectorText">Upload a PDF or ask a query to visualize live embedding weights</div>
+      </div>
+      <div class="bars" id="vectorBars">
+        <div class="bar"></div><div class="bar"></div><div class="bar"></div><div class="bar"></div>
+        <div class="bar"></div><div class="bar"></div><div class="bar"></div><div class="bar"></div>
+        <div class="bar"></div><div class="bar"></div><div class="bar"></div><div class="bar"></div>
+      </div>
+    </div>
+
+    <div class="stage-title">Real-Time Backend Logs (A to Z)</div>
+    <div class="telemetry" id="logs"></div>
   </div>
 
   <script>
-    const API_BASE = "http://127.0.0.1:8000";
     const sessionId = "session_" + Math.floor(Math.random() * 10000);
 
-    function addLog(title, detailObj) {
+    function highlightNode(id) {
+      document.querySelectorAll(".node-3d").forEach(n => n.classList.remove("active"));
+      if (id) document.getElementById(id).classList.add("active");
+    }
+
+    function animateVectors(sample) {
+      const bars = document.querySelectorAll(".bar");
+      bars.forEach((bar, i) => {
+        const val = sample && sample[i % sample.length] ? Math.abs(sample[i % sample.length]) * 260 : Math.random() * 34 + 8;
+        bar.style.height = Math.min(42, Math.max(8, val)) + "px";
+      });
+    }
+
+    function addLog(step, data, type = "") {
       const logs = document.getElementById("logs");
       const div = document.createElement("div");
-      div.className = "log-item";
-      div.innerHTML = `<div class="step-title">${title}</div><div class="step-detail">${JSON.stringify(detailObj, null, 2)}</div>`;
+      div.className = `log-card ${type}`;
+      div.innerHTML = `<div class="log-head">${step}</div><div class="log-body">${JSON.stringify(data, null, 2)}</div>`;
       logs.appendChild(div);
       logs.scrollTop = logs.scrollHeight;
     }
@@ -83,15 +238,55 @@
 
     async function uploadPDF() {
       const fileInput = document.getElementById("pdfFile");
-      if (!fileInput.files.length) return alert("Select a PDF first.");
+      if (!fileInput.files.length) return alert("Pehle koi PDF file select karein!");
+
+      const btn = document.getElementById("uploadBtn");
+      const badge = document.getElementById("statusBadge");
+      btn.disabled = true;
+      btn.innerText = "Indexing...";
+      badge.innerText = "Indexing PDF...";
+      badge.classList.remove("ready");
       document.getElementById("logs").innerHTML = "";
+
       const formData = new FormData();
       formData.append("file", fileInput.files[0]);
 
-      const res = await fetch(`${API_BASE}/stream/upload`, { method: "POST", body: formData });
-      await readSSE(res, (ev) => {
-        if (ev.step !== "DONE") addLog(ev.step, ev.data);
-      });
+      try {
+        const res = await fetch("/stream/upload", { method: "POST", body: formData });
+        await readSSE(res, (ev) => {
+          if (ev.step === "INGESTION_START") {
+            highlightNode("node-ingest");
+            document.getElementById("stat-ingest").innerText = `Pages: ${ev.data.total_pages}`;
+            addLog(ev.step, ev.data);
+          } else if (ev.step === "CHUNKING") {
+            highlightNode("node-ingest");
+            document.getElementById("stat-ingest").innerText = `Chunk #${ev.data.chunk_id} (${ev.data.tokens} tokens)`;
+            addLog(ev.step, ev.data);
+          } else if (ev.step === "EMBEDDING_DONE") {
+            highlightNode("node-embed");
+            document.getElementById("stat-embed").innerText = `${ev.data.chunks_embedded} Vectors Stored`;
+            document.getElementById("vectorText").innerText = `Sample Weights: [${ev.data.sample_vector.join(", ")}]`;
+            animateVectors(ev.data.sample_vector);
+            addLog(ev.step, ev.data, "embed");
+          } else if (ev.step === "INDEXING_COMPLETE") {
+            highlightNode("node-bm25");
+            document.getElementById("stat-bm25").innerText = `${ev.data.total_indexed_chunks} Chunks Indexed`;
+            badge.innerText = `Ready (${ev.data.total_indexed_chunks} Chunks)`;
+            badge.classList.add("ready");
+            addLog(ev.step, ev.data, "done");
+            const chat = document.getElementById("chat-box");
+            chat.innerHTML += `<div class="msg bot"><b>System:</b> "${ev.data.file}" successfully index ho gayi hai (${ev.data.total_indexed_chunks} chunks). Ab aap sawaal pooch sakte hain!</div>`;
+          } else if (ev.step === "ERROR") {
+            addLog(ev.step, ev.data, "err");
+            alert("Error: " + ev.data.message);
+          }
+        });
+      } catch (err) {
+        alert("Server se connection nahi ho paya: " + err.message);
+      } finally {
+        btn.disabled = false;
+        btn.innerText = "Index PDF";
+      }
     }
 
     async function askQuery() {
@@ -100,23 +295,53 @@
       if (!query) return;
       input.value = "";
 
+      const sendBtn = document.getElementById("sendBtn");
+      sendBtn.disabled = true;
+
       const chat = document.getElementById("chat-box");
-      chat.innerHTML += `<div class="msg user"><b>You:</b> ${query}</div>`;
+      chat.innerHTML += `<div class="msg user">${query}</div>`;
+      chat.scrollTop = chat.scrollHeight;
       document.getElementById("logs").innerHTML = "";
 
       const formData = new FormData();
       formData.append("query", query);
       formData.append("session_id", sessionId);
 
-      const res = await fetch(`${API_BASE}/stream/ask`, { method: "POST", body: formData });
-      await readSSE(res, (ev) => {
-        if (ev.step === "FINAL_ANSWER") {
-          chat.innerHTML += `<div class="msg bot"><b>RAG:</b> ${ev.data.answer}</div>`;
-          chat.scrollTop = chat.scrollHeight;
-        } else {
-          addLog(ev.step, ev.data);
-        }
-      });
+      try {
+        const res = await fetch("/stream/ask", { method: "POST", body: formData });
+        await readSSE(res, (ev) => {
+          if (ev.step === "MEMORY_CONTEXT" || ev.step === "QUERY_REWRITTEN") {
+            addLog(ev.step, ev.data);
+          } else if (ev.step === "HYBRID_RETRIEVAL") {
+            highlightNode("node-hybrid");
+            animateVectors();
+            document.getElementById("stat-hybrid").innerText = `Dense: ${ev.data.dense_count} | BM25: ${ev.data.bm25_count}`;
+            addLog(ev.step, ev.data, "embed");
+          } else if (ev.step === "RERANKING_DONE") {
+            highlightNode("node-rerank");
+            const topScore = ev.data.top_chunks[0]?.score || 0;
+            document.getElementById("stat-rerank").innerText = `Top Score: ${topScore}`;
+            addLog(ev.step, ev.data, "rerank");
+          } else if (ev.step === "LLM_GENERATING") {
+            highlightNode("node-llm");
+            document.getElementById("stat-llm").innerText = `Generating (${ev.data.prompt_tokens} prompt tokens)...`;
+            addLog(ev.step, ev.data);
+          } else if (ev.step === "COMPLETED") {
+            highlightNode("node-llm");
+            document.getElementById("stat-llm").innerText = `Total Tokens: ${ev.data.total_tokens || 0}`;
+            addLog(ev.step, ev.data, "done");
+          } else if (ev.step === "FINAL_ANSWER") {
+            chat.innerHTML += `<div class="msg bot">${ev.data.answer}</div>`;
+            chat.scrollTop = chat.scrollHeight;
+          } else if (ev.step === "ERROR") {
+            addLog(ev.step, ev.data, "err");
+          }
+        });
+      } catch (err) {
+        chat.innerHTML += `<div class="msg bot">Connection Error: ${err.message}</div>`;
+      } finally {
+        sendBtn.disabled = false;
+      }
     }
   </script>
 </body>
