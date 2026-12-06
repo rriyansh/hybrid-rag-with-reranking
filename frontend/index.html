@@ -1,1 +1,124 @@
 
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Hybrid-Search Enterprise RAG Pipeline</title>
+  <link href="https://fonts.googleapis.com/css2?family=Google+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+  <style>
+    * { box-sizing: border-box; font-family: 'Google Sans', sans-serif; }
+    body { background: #000; color: #fff; margin: 0; padding: 32px; display: flex; gap: 24px; height: 100vh; }
+    .panel { border: 1px solid #333; border-radius: 8px; padding: 20px; display: flex; flex-direction: column; }
+    .left { width: 45%; }
+    .right { width: 55%; overflow-y: auto; }
+    h2 { margin-top: 0; font-size: 18px; border-bottom: 1px solid #222; padding-bottom: 12px; }
+    .upload-box { display: flex; gap: 10px; margin-bottom: 20px; }
+    input[type="file"], input[type="text"] {
+      background: #111; border: 1px solid #444; color: #fff; padding: 10px; border-radius: 6px; flex: 1;
+    }
+    button {
+      background: #fff; color: #000; border: none; padding: 10px 18px; border-radius: 6px; font-weight: 500; cursor: pointer;
+    }
+    button:hover { background: #ddd; }
+    #chat-box { flex: 1; overflow-y: auto; border: 1px solid #222; padding: 14px; border-radius: 6px; margin-bottom: 14px; }
+    .msg { margin-bottom: 14px; line-height: 1.5; }
+    .user { color: #aaa; }
+    .bot { color: #fff; }
+    .log-item { border-left: 2px solid #fff; padding: 8px 12px; margin-bottom: 10px; background: #0a0a0a; font-size: 13px; }
+    .step-title { font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 4px; }
+    .step-detail { color: #bbb; font-family: monospace; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+
+  <div class="panel left">
+    <h2>Hybrid RAG Workspace</h2>
+    <div class="upload-box">
+      <input type="file" id="pdfFile" accept=".pdf" />
+      <button onclick="uploadPDF()">Index PDF</button>
+    </div>
+
+    <div id="chat-box"></div>
+
+    <div class="upload-box" style="margin-bottom:0;">
+      <input type="text" id="queryInput" placeholder="Ask something from your document..." onkeypress="if(event.key==='Enter') askQuery()" />
+      <button onclick="askQuery()">Send</button>
+    </div>
+  </div>
+
+  <div class="panel right">
+    <h2>Live Execution Telemetry (A to Z)</h2>
+    <div id="logs"></div>
+  </div>
+
+  <script>
+    const API_BASE = "http://127.0.0.1:8000";
+    const sessionId = "session_" + Math.floor(Math.random() * 10000);
+
+    function addLog(title, detailObj) {
+      const logs = document.getElementById("logs");
+      const div = document.createElement("div");
+      div.className = "log-item";
+      div.innerHTML = `<div class="step-title">${title}</div><div class="step-detail">${JSON.stringify(detailObj, null, 2)}</div>`;
+      logs.appendChild(div);
+      logs.scrollTop = logs.scrollHeight;
+    }
+
+    async function readSSE(response, onEvent) {
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const parts = buffer.split("\n\n");
+        buffer = parts.pop();
+        for (const part of parts) {
+          if (part.startsWith("data: ")) {
+            onEvent(JSON.parse(part.slice(6)));
+          }
+        }
+      }
+    }
+
+    async function uploadPDF() {
+      const fileInput = document.getElementById("pdfFile");
+      if (!fileInput.files.length) return alert("Select a PDF first.");
+      document.getElementById("logs").innerHTML = "";
+      const formData = new FormData();
+      formData.append("file", fileInput.files[0]);
+
+      const res = await fetch(`${API_BASE}/stream/upload`, { method: "POST", body: formData });
+      await readSSE(res, (ev) => {
+        if (ev.step !== "DONE") addLog(ev.step, ev.data);
+      });
+    }
+
+    async function askQuery() {
+      const input = document.getElementById("queryInput");
+      const query = input.value.trim();
+      if (!query) return;
+      input.value = "";
+
+      const chat = document.getElementById("chat-box");
+      chat.innerHTML += `<div class="msg user"><b>You:</b> ${query}</div>`;
+      document.getElementById("logs").innerHTML = "";
+
+      const formData = new FormData();
+      formData.append("query", query);
+      formData.append("session_id", sessionId);
+
+      const res = await fetch(`${API_BASE}/stream/ask`, { method: "POST", body: formData });
+      await readSSE(res, (ev) => {
+        if (ev.step === "FINAL_ANSWER") {
+          chat.innerHTML += `<div class="msg bot"><b>RAG:</b> ${ev.data.answer}</div>`;
+          chat.scrollTop = chat.scrollHeight;
+        } else {
+          addLog(ev.step, ev.data);
+        }
+      });
+    }
+  </script>
+</body>
+</html>
