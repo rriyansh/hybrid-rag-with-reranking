@@ -1,4 +1,3 @@
-
 import os
 import time
 import tiktoken
@@ -6,24 +5,23 @@ from typing import List, Dict, Callable, Optional
 from pypdf import PdfReader
 from qdrant_client import QdrantClient
 from qdrant_client.models import Distance, VectorParams, PointStruct
-from sentence_transformers import SentenceTransformer
 from rank_bm25 import BM25Okapi
 from flashrank import Ranker, RerankRequest
 from openai import OpenAI
 
 class HybridRAGEngine:
     def __init__(self, api_key: str):
-        self.embed_model = SentenceTransformer("all-MiniLM-L6-v2")
+        self.llm = OpenAI(api_key=api_key)
+        self.embedding_model = "text-embedding-3-small"
         self.reranker = Ranker(model_name="ms-marco-MiniLM-L-12-v2")
         self.qdrant = QdrantClient(":memory:")
         self.collection_name = "enterprise_docs"
         self.qdrant.create_collection(
             collection_name=self.collection_name,
-            vectors_config=VectorParams(size=384, distance=Distance.COSINE),
+            vectors_config=VectorParams(size=1536, distance=Distance.COSINE),
         )
         self.chunks_store: List[Dict] = []
         self.bm25 = None
-        self.llm = OpenAI(api_key=api_key)
         self.tokenizer = tiktoken.get_encoding("cl100k_base")
 
     def _emit(self, callback: Optional[Callable], step: str, data: dict):
@@ -33,12 +31,22 @@ class HybridRAGEngine:
     def count_tokens(self, text: str) -> int:
         return len(self.tokenizer.encode(text))
 
+    def _get_embeddings(self, texts: List[str]) -> List[List[float]]:
+        response = self.llm.embeddings.create(
+            input=texts,
+            model=self.embedding_model
+        )
+        return [item.embedding for item in response.data]
+
     def ingest_pdf(self, file_path: str, callback: Optional[Callable] = None):
         reader = PdfReader(file_path)
         filename = os.path.basename(file_path)
         new_chunks = []
 
-        self._emit(callback, "INGESTION_START", {"file": filename, "total_pages": len(reader.pages)})
+        self._emit(callback, "INGESTION_START", {
+            "file": filename,
+            "total_pages": len(reader.pages)
+        })
 
         for page_num, page in enumerate(reader.pages, start=1):
             text = page.extract_text() or ""
@@ -65,7 +73,11 @@ class HybridRAGEngine:
                     "preview": chunk_text[:80] + "..."
                 })
 
-        vectors = self.embed_model.encode([c["text"] for c in new_chunks]).tolist()
+        if not new_chunks:
+            self._emit(callback, "INGESTION_WARNING", {"message": "No readable text found in PDF."})
+            return
+
+        vectors = self._get_embeddings([c["text"] for c in new_chunks])
         points = [
             PointStruct(id=c["id"], vector=vec, payload=c)
             for c, vec in zip(new_chunks, vectors)
@@ -73,18 +85,21 @@ class HybridRAGEngine:
         self.qdrant.upsert(collection_name=self.collection_name, points=points)
         self._emit(callback, "EMBEDDING_DONE", {
             "chunks_embedded": len(new_chunks),
-            "vector_dim": 384,
-            "sample_vector": [round(x, 4) for x in vectors[0][:5]] if vectors else []
+            "model": self.embedding_model,
+            "vector_dim": 1536,
+            "sample_vector": [round(x, 4) for x in vectors[0][:5]]
         })
 
         self.chunks_store.extend(new_chunks)
         tokenized_corpus = [c["text"].lower().split() for c in self.chunks_store]
         self.bm25 = BM25Okapi(tokenized_corpus)
-        self._emit(callback, "INDEXING_COMPLETE", {"total_indexed_chunks": len(self.chunks_store)})
+        self._emit(callback, "INDEXING_COMPLETE", {
+            "total_indexed_chunks": len(self.chunks_store)
+        })
 
     def query(self, user_query: str, chat_history: str = "", callback: Optional[Callable] = None) -> Dict:
         if not self.chunks_store:
-            return {"answer": "No documents indexed yet.", "citations": []}
+            return {"answer": "No documents indexed yet. Please upload a PDF first.", "citations": []}
 
         standalone_query = user_query
         if chat_history:
@@ -97,15 +112,25 @@ class HybridRAGEngine:
                 ]
             )
             standalone_query = rewrite_resp.choices[0].message.content.strip()
-            self._emit(callback, "QUERY_REWRITTEN", {"original": user_query, "standalone": standalone_query})
+            self._emit(callback, "QUERY_REWRITTEN", {
+                "original": user_query,
+                "standalone": standalone_query
+            })
 
-        query_vec = self.embed_model.encode(standalone_query).tolist()
-        dense_hits = self.qdrant.search(collection_name=self.collection_name, query_vector=query_vec, limit=5)
-        dense_results = {hit.payload["id"]: hit.payload for hit in dense_hits}
+        query_vec = self._get_embeddings([standalone_query])[0]
+        dense_response = self.qdrant.query_points(
+            collection_name=self.collection_name,
+            query=query_vec,
+            limit=5
+        )
+        dense_results = {hit.payload["id"]: hit.payload for hit in dense_response.points}
 
         bm25_scores = self.bm25.get_scores(standalone_query.lower().split())
         top_bm25_idx = sorted(range(len(bm25_scores)), key=lambda i: bm25_scores[i], reverse=True)[:5]
-        sparse_results = {self.chunks_store[i]["id"]: self.chunks_store[i] for i in top_bm25_idx if bm25_scores[i] > 0}
+        sparse_results = {
+            self.chunks_store[i]["id"]: self.chunks_store[i]
+            for i in top_bm25_idx if bm25_scores[i] > 0
+        }
 
         combined = {**dense_results, **sparse_results}
         candidates = list(combined.values())
@@ -122,7 +147,11 @@ class HybridRAGEngine:
         top_chunks = [item["meta"] for item in reranked]
         self._emit(callback, "RERANKING_DONE", {
             "top_chunks": [
-                {"id": item["meta"]["id"], "page": item["meta"]["page"], "score": round(float(item["score"]), 4)}
+                {
+                    "id": item["meta"]["id"],
+                    "page": item["meta"]["page"],
+                    "score": round(float(item["score"]), 4)
+                }
                 for item in reranked
             ]
         })
@@ -135,7 +164,10 @@ class HybridRAGEngine:
         user_prompt = f"Chat History:\n{chat_history}\n\nContext:\n{context_text}\n\nQuestion: {user_query}"
 
         prompt_tokens = self.count_tokens(system_prompt + user_prompt)
-        self._emit(callback, "LLM_GENERATING", {"prompt_tokens": prompt_tokens, "model": "gpt-4o-mini"})
+        self._emit(callback, "LLM_GENERATING", {
+            "prompt_tokens": prompt_tokens,
+            "model": "gpt-4o-mini"
+        })
 
         response = self.llm.chat.completions.create(
             model="gpt-4o-mini",
@@ -158,5 +190,9 @@ class HybridRAGEngine:
         return {
             "answer": answer,
             "citations": [{"page": c["page"], "source": c["source"]} for c in top_chunks],
-            "tokens": {"prompt": prompt_tokens, "completion": completion_tokens, "total": total_tokens}
+            "tokens": {
+                "prompt": prompt_tokens,
+                "completion": completion_tokens,
+                "total": total_tokens
+            }
         }
