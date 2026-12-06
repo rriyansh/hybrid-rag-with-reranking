@@ -1,4 +1,3 @@
-
 import os
 import json
 import queue
@@ -18,7 +17,10 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "your-api-key-here")
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
+if not OPENAI_API_KEY:
+    raise RuntimeError("OPENAI_API_KEY environment variable is not set.")
+
 engine = HybridRAGEngine(api_key=OPENAI_API_KEY)
 memory = ConversationMemory()
 
@@ -49,10 +51,14 @@ async def stream_upload(file: UploadFile = File(...)):
     q = queue.Queue()
 
     def worker():
-        engine.ingest_pdf(path, callback=lambda event: q.put(event))
-        q.put({"step": "DONE", "data": {}})
+        try:
+            engine.ingest_pdf(path, callback=lambda event: q.put(event))
+        except Exception as e:
+            q.put({"step": "ERROR", "data": {"message": str(e)}})
+        finally:
+            q.put({"step": "DONE", "data": {}})
 
-    threading.Thread(target=worker).start()
+    threading.Thread(target=worker, daemon=True).start()
 
     def event_stream():
         while True:
@@ -69,12 +75,16 @@ async def stream_ask(query: str = Form(...), session_id: str = Form("default")):
     history = memory.get_formatted_history(session_id)
 
     def worker():
-        res = engine.query(query, chat_history=history, callback=lambda event: q.put(event))
-        memory.add_message(session_id, "user", query)
-        memory.add_message(session_id, "assistant", res["answer"])
-        q.put({"step": "FINAL_ANSWER", "data": res})
+        try:
+            res = engine.query(query, chat_history=history, callback=lambda event: q.put(event))
+            memory.add_message(session_id, "user", query)
+            memory.add_message(session_id, "assistant", res["answer"])
+            q.put({"step": "FINAL_ANSWER", "data": res})
+        except Exception as e:
+            q.put({"step": "ERROR", "data": {"message": str(e)}})
+            q.put({"step": "FINAL_ANSWER", "data": {"answer": f"Error: {str(e)}", "citations": []}})
 
-    threading.Thread(target=worker).start()
+    threading.Thread(target=worker, daemon=True).start()
 
     def event_stream():
         while True:
