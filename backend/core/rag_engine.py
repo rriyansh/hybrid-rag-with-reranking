@@ -70,11 +70,11 @@ class HybridRAGEngine:
                     "chunk_id": chunk_data["id"],
                     "page": page_num,
                     "tokens": chunk_data["tokens"],
-                    "preview": chunk_text[:80] + "..."
+                    "preview": chunk_text[:75] + "..."
                 })
 
         if not new_chunks:
-            self._emit(callback, "INGESTION_WARNING", {"message": "No readable text found in PDF."})
+            self._emit(callback, "ERROR", {"message": "PDF se text extract nahi ho paya (scanned image PDF ho sakti hai)."})
             return
 
         vectors = self._get_embeddings([c["text"] for c in new_chunks])
@@ -87,19 +87,32 @@ class HybridRAGEngine:
             "chunks_embedded": len(new_chunks),
             "model": self.embedding_model,
             "vector_dim": 1536,
-            "sample_vector": [round(x, 4) for x in vectors[0][:5]]
+            "sample_vector": [round(x, 4) for x in vectors[0][:6]]
         })
 
         self.chunks_store.extend(new_chunks)
         tokenized_corpus = [c["text"].lower().split() for c in self.chunks_store]
         self.bm25 = BM25Okapi(tokenized_corpus)
         self._emit(callback, "INDEXING_COMPLETE", {
-            "total_indexed_chunks": len(self.chunks_store)
+            "total_indexed_chunks": len(self.chunks_store),
+            "file": filename
         })
 
     def query(self, user_query: str, chat_history: str = "", callback: Optional[Callable] = None) -> Dict:
+        greetings = {"hi", "hello", "hey", "hii", "helo", "namaste"}
+        if user_query.strip().lower().rstrip("!?.") in greetings:
+            msg = "Hello! Main Hybrid-Search RAG Assistant hoon. Pehle left side se apni PDF file upload karke index karein, phir uske baare mein koi bhi sawaal poochein."
+            if self.chunks_store:
+                msg = f"Hello! Aapki PDF ({len(self.chunks_store)} chunks) indexed aur ready hai. Document se जुड़ा apna sawaal poochein!"
+            self._emit(callback, "COMPLETED", {"mode": "greeting", "total_tokens": 0})
+            return {"answer": msg, "citations": [], "tokens": {"prompt": 0, "completion": 0, "total": 0}}
+
         if not self.chunks_store:
-            return {"answer": "No documents indexed yet. Please upload a PDF first.", "citations": []}
+            self._emit(callback, "ERROR", {"message": "Abhi tak koi PDF index nahi hui hai."})
+            return {
+                "answer": "Abhi tak koi document upload/index nahi hua hai. Pehle PDF select karke 'Index PDF' button dabayein.",
+                "citations": []
+            }
 
         standalone_query = user_query
         if chat_history:
@@ -188,11 +201,4 @@ class HybridRAGEngine:
         })
 
         return {
-            "answer": answer,
-            "citations": [{"page": c["page"], "source": c["source"]} for c in top_chunks],
-            "tokens": {
-                "prompt": prompt_tokens,
-                "completion": completion_tokens,
-                "total": total_tokens
-            }
-        }
+            "answer
