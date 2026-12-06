@@ -4,7 +4,7 @@ import queue
 import threading
 from fastapi import FastAPI, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import StreamingResponse, FileResponse
 from core.rag_engine import HybridRAGEngine
 from core.memory import ConversationMemory
 
@@ -25,6 +25,13 @@ engine = HybridRAGEngine(api_key=OPENAI_API_KEY)
 memory = ConversationMemory()
 
 os.makedirs("temp_uploads", exist_ok=True)
+FRONTEND_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "frontend", "index.html"))
+
+@app.get("/")
+async def serve_ui():
+    if os.path.exists(FRONTEND_PATH):
+        return FileResponse(FRONTEND_PATH)
+    return {"status": "Backend running", "message": "Frontend folder not found. Use /docs for API."}
 
 @app.post("/upload")
 async def upload_standard(file: UploadFile = File(...)):
