@@ -2,288 +2,446 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <title>Hybrid-Search Enterprise RAG — 3D Pipeline</title>
-  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+  <title>Hybrid-Search Enterprise RAG — 3D Architecture Studio</title>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
   <style>
-    * { box-sizing: border-box; font-family: 'DM Sans', sans-serif; }
+    * { box-sizing: border-box; }
     body {
-      margin: 0; padding: 24px; height: 100vh; overflow: hidden;
-      background: radial-gradient(circle at 20% 20%, #0f172a 0%, #05070d 60%, #000 100%);
-      color: #f8fafc; display: flex; gap: 24px;
+      margin: 0; padding: 20px; height: 100vh; overflow: hidden;
+      font-family: 'DM Sans', sans-serif;
+      background: #060913;
+      color: #f1f5f9;
+      display: flex; gap: 20px;
     }
+    h1, h2, h3, .stage-name { font-family: 'Plus Jakarta Sans', sans-serif; }
 
-    /* Left Workspace */
+    /* Left Panel */
     .workspace {
-      width: 38%; background: rgba(15, 23, 42, 0.75); backdrop-filter: blur(16px);
-      border: 1px solid rgba(148, 163, 184, 0.15); border-radius: 16px;
-      padding: 22px; display: flex; flex-direction: column;
-      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
+      width: 37%; background: #0d1323;
+      border: 1px solid #1e293b; border-radius: 16px;
+      padding: 20px; display: flex; flex-direction: column;
     }
-    .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
-    .header h1 { font-size: 20px; margin: 0; background: linear-gradient(90deg, #38bdf8, #818cf8); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
-    .badge { font-size: 12px; padding: 4px 10px; border-radius: 20px; background: rgba(56, 189, 248, 0.15); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.3); }
-    .badge.ready { background: rgba(16, 185, 129, 0.15); color: #34d399; border-color: rgba(16, 185, 129, 0.4); }
+    .top-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
+    .top-bar h1 { font-size: 19px; font-weight: 800; margin: 0; color: #f8fafc; letter-spacing: -0.3px; }
+    .actions { display: flex; gap: 8px; align-items: center; }
 
-    .upload-card {
-      background: rgba(30, 41, 59, 0.6); border: 1px dashed rgba(99, 102, 241, 0.4);
-      border-radius: 12px; padding: 14px; display: flex; gap: 10px; align-items: center; margin-bottom: 16px;
+    .badge {
+      font-size: 12px; font-weight: 500; padding: 4px 10px; border-radius: 20px;
+      background: #1e293b; color: #94a3b8; border: 1px solid #334155;
+    }
+    .badge.ready { background: rgba(16, 185, 129, 0.14); color: #34d399; border-color: rgba(16, 185, 129, 0.35); }
+
+    .btn-ghost {
+      background: #1e293b; color: #cbd5e1; border: 1px solid #334155;
+      padding: 5px 10px; border-radius: 8px; font-size: 12px; cursor: pointer; font-weight: 500;
+    }
+    .btn-ghost:hover { background: #334155; color: #fff; }
+
+    .upload-box {
+      background: #11192e; border: 1px dashed #3b82f6;
+      border-radius: 12px; padding: 12px; display: flex; gap: 10px; align-items: center; margin-bottom: 14px;
     }
     input[type="file"] { color: #cbd5e1; font-size: 13px; flex: 1; }
-    button {
-      background: linear-gradient(135deg, #3b82f6, #6366f1); color: #fff; border: none;
-      padding: 10px 18px; border-radius: 10px; font-weight: 700; font-size: 13px; cursor: pointer;
-      box-shadow: 0 4px 15px rgba(99, 102, 241, 0.4); transition: transform 0.2s, box-shadow 0.2s;
+    .btn-primary {
+      background: #2563eb; color: #fff; border: none;
+      padding: 9px 16px; border-radius: 9px; font-weight: 700; font-size: 13px; cursor: pointer;
+      transition: background 0.2s;
     }
-    button:hover { transform: translateY(-2px); box-shadow: 0 6px 20px rgba(99, 102, 241, 0.6); }
-    button:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+    .btn-primary:hover { background: #1d4ed8; }
+    .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
 
     #chat-box {
       flex: 1; overflow-y: auto; padding: 14px; border-radius: 12px;
-      background: rgba(2, 6, 23, 0.6); border: 1px solid rgba(51, 65, 85, 0.5);
-      margin-bottom: 14px; display: flex; flex-direction: column; gap: 12px;
+      background: #080c17; border: 1px solid #1e293b;
+      margin-bottom: 12px; display: flex; flex-direction: column; gap: 12px;
     }
-    .msg { padding: 10px 14px; border-radius: 12px; max-width: 88%; line-height: 1.5; font-size: 14px; }
-    .msg.user { align-self: flex-end; background: linear-gradient(135deg, #2563eb, #4f46e5); color: #fff; }
-    .msg.bot { align-self: flex-start; background: rgba(30, 41, 59, 0.9); border: 1px solid rgba(148, 163, 184, 0.2); color: #e2e8f0; }
+    .msg { padding: 11px 14px; border-radius: 12px; max-width: 90%; line-height: 1.55; font-size: 14px; }
+    .msg.user { align-self: flex-end; background: #2563eb; color: #fff; }
+    .msg.bot { align-self: flex-start; background: #131c31; border: 1px solid #26334d; color: #e2e8f0; }
+    .msg-meta { font-size: 11px; color: #94a3b8; margin-top: 6px; border-top: 1px solid #1e293b; padding-top: 4px; }
 
     .input-row { display: flex; gap: 10px; }
     input[type="text"] {
-      flex: 1; background: rgba(15, 23, 42, 0.9); border: 1px solid rgba(99, 102, 241, 0.4);
-      color: #fff; padding: 12px 14px; border-radius: 10px; font-size: 14px; outline: none;
+      flex: 1; background: #080c17; border: 1px solid #334155;
+      color: #fff; padding: 11px 14px; border-radius: 10px; font-size: 14px; outline: none;
+    }
+    input[type="text"]:focus { border-color: #3b82f6; }
+
+    /* Right Panel */
+    .telemetry-panel { width: 63%; display: flex; flex-direction: column; gap: 14px; }
+
+    .pipeline-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+    .stage-card {
+      background: #0d1323; border: 1px solid #1e293b; border-radius: 12px; padding: 13px 15px;
+      transition: border-color 0.25s, transform 0.25s;
+    }
+    .stage-card.active { border-color: var(--accent); transform: translateY(-2px); background: #111a30; }
+    .stage-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+    .stage-tag { font-size: 11px; font-weight: 700; color: var(--accent); text-transform: uppercase; }
+    .stage-ms { font-size: 11px; font-family: monospace; color: #64748b; }
+    .stage-name { font-size: 15px; font-weight: 700; color: #f8fafc; margin-bottom: 4px; }
+    .stage-info { font-size: 12px; color: #94a3b8; }
+
+    /* Real 3D WebGL Canvas + Architecture View */
+    .canvas-wrapper {
+      position: relative; height: 230px; background: #080c17;
+      border: 1px solid #1e293b; border-radius: 14px; overflow: hidden;
+    }
+    #three-canvas { width: 100%; height: 100%; display: block; }
+    .canvas-overlay {
+      position: absolute; top: 12px; left: 14px; right: 14px;
+      display: flex; justify-content: space-between; pointer-events: none;
+    }
+    .overlay-pill {
+      background: rgba(13, 19, 35, 0.85); border: 1px solid #334155;
+      padding: 4px 10px; border-radius: 8px; font-size: 11px; color: #cbd5e1;
     }
 
-    /* Right 3D Visualizer Panel */
-    .visualizer {
-      width: 62%; display: flex; flex-direction: column; gap: 18px; perspective: 1200px;
+    /* Live Logs */
+    .logs-box {
+      flex: 1; background: #080c17; border: 1px solid #1e293b;
+      border-radius: 14px; padding: 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px;
     }
+    .log-entry {
+      background: #0d1323; border-left: 3px solid #3b82f6;
+      padding: 9px 12px; border-radius: 6px; font-size: 12px;
+    }
+    .log-entry.embed { border-left-color: #a855f7; }
+    .log-entry.rerank { border-left-color: #f59e0b; }
+    .log-entry.done { border-left-color: #10b981; }
+    .log-entry.err { border-left-color: #ef4444; }
+    .log-title { font-weight: 700; color: #f8fafc; margin-bottom: 3px; }
+    .log-json { font-family: monospace; color: #94a3b8; white-space: pre-wrap; }
 
-    .stage-title { font-size: 14px; font-weight: 700; color: #94a3b8; letter-spacing: 1px; text-transform: uppercase; }
-
-    /* 3D Pipeline Nodes Grid */
-    .pipeline-3d {
-      display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px;
-      transform-style: preserve-3d;
+    /* Architecture Modal */
+    .modal {
+      display: none; position: fixed; inset: 0; background: rgba(0, 0, 0, 0.8);
+      align-items: center; justify-content: center; z-index: 50; padding: 24px;
     }
-    .node-3d {
-      background: linear-gradient(145deg, rgba(30, 41, 59, 0.85), rgba(15, 23, 42, 0.95));
-      border: 1px solid rgba(148, 163, 184, 0.18); border-radius: 14px; padding: 16px;
-      transform: rotateX(6deg) rotateY(-4deg); transition: all 0.35s cubic-bezier(0.22, 1, 0.36, 1);
-      box-shadow: 0 12px 24px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.1);
-      position: relative; overflow: hidden;
+    .modal.open { display: flex; }
+    .modal-content {
+      background: #0d1323; border: 1px solid #334155; border-radius: 16px;
+      max-width: 860px; width: 100%; padding: 24px;
     }
-    .node-3d.active {
-      transform: rotateX(0deg) rotateY(0deg) translateZ(18px) scale(1.03);
-      border-color: var(--glow);
-      box-shadow: 0 0 28px var(--glow-soft), 0 15px 35px rgba(0, 0, 0, 0.7);
-    }
-    .node-3d::before {
-      content: ""; position: absolute; top: 0; left: 0; width: 100%; height: 3px; background: var(--glow);
-    }
-    .node-label { font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--glow); margin-bottom: 4px; }
-    .node-name { font-size: 16px; font-weight: 700; margin-bottom: 6px; }
-    .node-stat { font-size: 12px; color: #94a3b8; min-height: 18px; }
-
-    /* 3D Vector Bars Visualization */
-    .vector-box {
-      background: rgba(15, 23, 42, 0.75); border: 1px solid rgba(56, 189, 248, 0.25);
-      border-radius: 14px; padding: 14px 18px; display: flex; align-items: center; justify-content: space-between;
-    }
-    .bars { display: flex; align-items: flex-end; gap: 6px; height: 42px; }
-    .bar {
-      width: 10px; border-radius: 4px; background: linear-gradient(180deg, #38bdf8, #818cf8);
-      height: 8px; transition: height 0.4s ease;
-    }
-
-    /* Live Telemetry Console */
-    .telemetry {
-      flex: 1; background: rgba(2, 6, 23, 0.85); border: 1px solid rgba(148, 163, 184, 0.15);
-      border-radius: 14px; padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px;
-    }
-    .log-card {
-      background: rgba(15, 23, 42, 0.9); border-left: 4px solid #38bdf8;
-      padding: 10px 14px; border-radius: 8px; font-size: 13px; animation: slideIn 0.25s ease;
-    }
-    .log-card.rerank { border-left-color: #f59e0b; }
-    .log-card.embed { border-left-color: #a855f7; }
-    .log-card.done { border-left-color: #10b981; }
-    .log-card.err { border-left-color: #ef4444; }
-    .log-head { font-weight: 700; color: #f8fafc; margin-bottom: 4px; font-size: 12px; }
-    .log-body { color: #94a3b8; font-family: monospace; font-size: 12px; white-space: pre-wrap; }
-
-    @keyframes slideIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
   </style>
 </head>
 <body>
 
   <div class="workspace">
-    <div class="header">
+    <div class="top-bar">
       <h1>Hybrid RAG Studio</h1>
-      <span id="statusBadge" class="badge">No PDF Indexed</span>
+      <div class="actions">
+        <span id="statusBadge" class="badge">0 Chunks</span>
+        <button class="btn-ghost" onclick="toggleModal(true)">Architecture</button>
+        <button class="btn-ghost" onclick="resetSystem()">Reset</button>
+      </div>
     </div>
 
-    <div class="upload-card">
+    <div class="upload-box">
       <input type="file" id="pdfFile" accept=".pdf" />
-      <button id="uploadBtn" onclick="uploadPDF()">Index PDF</button>
+      <button id="uploadBtn" class="btn-primary" onclick="uploadPDF()">Index PDF</button>
     </div>
 
     <div id="chat-box">
-      <div class="msg bot">Welcome! Pehle ek PDF upload karke <b>Index PDF</b> dabayein. Right side mein aapko live 3D vector embedding, retrieval aur token metrics dikhenge.</div>
+      <div class="msg bot">Upload a PDF document and click <b>Index PDF</b>. Every chunk, embedding vector, retrieval score, and exact millisecond latency will appear live on the right.</div>
     </div>
 
     <div class="input-row">
-      <input type="text" id="queryInput" placeholder="Apne document se kuch poochein..." onkeypress="if(event.key==='Enter') askQuery()" />
-      <button id="sendBtn" onclick="askQuery()">Send</button>
+      <input type="text" id="queryInput" placeholder="Ask a question about your indexed PDF..." onkeypress="if(event.key==='Enter') askQuery()" />
+      <button id="sendBtn" class="btn-primary" onclick="askQuery()">Send</button>
     </div>
   </div>
 
-  <div class="visualizer">
-    <div class="stage-title">3D Architecture Pipeline (Live Execution)</div>
-
-    <div class="pipeline-3d">
-      <div class="node-3d" id="node-ingest" style="--glow:#38bdf8; --glow-soft:rgba(56,189,248,0.35);">
-        <div class="node-label">Stage 01</div>
-        <div class="node-name">PDF Chunking</div>
-        <div class="node-stat" id="stat-ingest">Waiting for PDF...</div>
+  <div class="telemetry-panel">
+    <div class="pipeline-grid">
+      <div class="stage-card" id="card-ingest" style="--accent:#38bdf8;">
+        <div class="stage-top"><span class="stage-tag">01. Ingestion</span><span class="stage-ms" id="ms-ingest">-- ms</span></div>
+        <div class="stage-name">PDF Chunking</div>
+        <div class="stage-info" id="info-ingest">Waiting for document</div>
       </div>
 
-      <div class="node-3d" id="node-embed" style="--glow:#a855f7; --glow-soft:rgba(168,85,247,0.35);">
-        <div class="node-label">Stage 02</div>
-        <div class="node-name">Vector DB (Qdrant)</div>
-        <div class="node-stat" id="stat-embed">1536-dim Embeddings</div>
+      <div class="stage-card" id="card-embed" style="--accent:#a855f7;">
+        <div class="stage-top"><span class="stage-tag">02. Dense Index</span><span class="stage-ms" id="ms-embed">-- ms</span></div>
+        <div class="stage-name">Qdrant Vector DB</div>
+        <div class="stage-info" id="info-embed">1536-dim embeddings</div>
       </div>
 
-      <div class="node-3d" id="node-bm25" style="--glow:#ec4899; --glow-soft:rgba(236,72,153,0.35);">
-        <div class="node-label">Stage 03</div>
-        <div class="node-name">BM25 Lexical Index</div>
-        <div class="node-stat" id="stat-bm25">Exact Keyword Map</div>
+      <div class="stage-card" id="card-bm25" style="--accent:#ec4899;">
+        <div class="stage-top"><span class="stage-tag">03. Lexical Index</span><span class="stage-ms" id="ms-bm25">-- ms</span></div>
+        <div class="stage-name">BM25 Keyword Map</div>
+        <div class="stage-info" id="info-bm25">Exact term scoring</div>
       </div>
 
-      <div class="node-3d" id="node-hybrid" style="--glow:#6366f1; --glow-soft:rgba(99,102,241,0.35);">
-        <div class="node-label">Stage 04</div>
-        <div class="node-name">Hybrid Retrieval</div>
-        <div class="node-stat" id="stat-hybrid">Dense + Sparse Fusion</div>
+      <div class="stage-card" id="card-hybrid" style="--accent:#6366f1;">
+        <div class="stage-top"><span class="stage-tag">04. Retrieval</span><span class="stage-ms" id="ms-hybrid">-- ms</span></div>
+        <div class="stage-name">Hybrid Fusion</div>
+        <div class="stage-info" id="info-hybrid">Dense + BM25 merge</div>
       </div>
 
-      <div class="node-3d" id="node-rerank" style="--glow:#f59e0b; --glow-soft:rgba(245,158,11,0.35);">
-        <div class="node-label">Stage 05</div>
-        <div class="node-name">FlashRank Reranker</div>
-        <div class="node-stat" id="stat-rerank">Cross-Encoder Scoring</div>
+      <div class="stage-card" id="card-rerank" style="--accent:#f59e0b;">
+        <div class="stage-top"><span class="stage-tag">05. Reranking</span><span class="stage-ms" id="ms-rerank">-- ms</span></div>
+        <div class="stage-name">FlashRank Cross-Encoder</div>
+        <div class="stage-info" id="info-rerank">Top-3 precision filter</div>
       </div>
 
-      <div class="node-3d" id="node-llm" style="--glow:#10b981; --glow-soft:rgba(16,185,129,0.35);">
-        <div class="node-label">Stage 06</div>
-        <div class="node-name">GPT-4o-mini Output</div>
-        <div class="node-stat" id="stat-llm">Tokens: 0</div>
+      <div class="stage-card" id="card-llm" style="--accent:#10b981;">
+        <div class="stage-top"><span class="stage-tag">06. Generation</span><span class="stage-ms" id="ms-llm">-- ms</span></div>
+        <div class="stage-name">GPT-4o-mini Answer</div>
+        <div class="stage-info" id="info-llm">0 tokens used</div>
       </div>
     </div>
 
-    <div class="vector-box">
-      <div>
-        <div style="font-size:13px; font-weight:700; color:#38bdf8;">Live Vector Embedding Tensor Preview (1536 Dimensions)</div>
-        <div style="font-size:12px; color:#94a3b8;" id="vectorText">Upload a PDF or ask a query to visualize live embedding weights</div>
+    <div class="canvas-wrapper">
+      <div class="canvas-overlay">
+        <span class="overlay-pill" id="canvasLabel">3D Vector Space: 0 Indexed Nodes</span>
+        <span class="overlay-pill" id="vectorWeightsPill">Weights: waiting for embedding</span>
       </div>
-      <div class="bars" id="vectorBars">
-        <div class="bar"></div><div class="bar"></div><div class="bar"></div><div class="bar"></div>
-        <div class="bar"></div><div class="bar"></div><div class="bar"></div><div class="bar"></div>
-        <div class="bar"></div><div class="bar"></div><div class="bar"></div><div class="bar"></div>
-      </div>
+      <div id="three-canvas"></div>
     </div>
 
-    <div class="stage-title">Real-Time Backend Logs (A to Z)</div>
-    <div class="telemetry" id="logs"></div>
+    <div class="logs-box" id="logs"></div>
+  </div>
+
+  <!-- Real SVG Architecture Diagram Modal -->
+  <div class="modal" id="archModal" onclick="if(event.target===this) toggleModal(false)">
+    <div class="modal-content">
+      <div class="top-bar">
+        <h2 style="margin:0; font-size:18px;">How This Hybrid RAG System Works</h2>
+        <button class="btn-ghost" onclick="toggleModal(false)">Close</button>
+      </div>
+      <svg viewBox="0 0 820 260" width="100%" style="background:#080c17; border-radius:12px; border:1px solid #1e293b; margin-top:10px;">
+        <defs>
+          <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
+          </marker>
+        </defs>
+        <rect x="20" y="95" width="110" height="60" rx="8" fill="#111a30" stroke="#38bdf8" stroke-width="1.5"/>
+        <text x="75" y="122" fill="#f8fafc" font-size="12" font-weight="700" text-anchor="middle">PDF Chunks</text>
+        <text x="75" y="140" fill="#94a3b8" font-size="10" text-anchor="middle">160w + Page Meta</text>
+
+        <line x1="130" y1="115" x2="180" y2="65" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrow)"/>
+        <line x1="130" y1="135" x2="180" y2="185" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+        <rect x="185" y="30" width="135" height="60" rx="8" fill="#111a30" stroke="#a855f7" stroke-width="1.5"/>
+        <text x="252" y="57" fill="#f8fafc" font-size="12" font-weight="700" text-anchor="middle">Qdrant Vector DB</text>
+        <text x="252" y="75" fill="#94a3b8" font-size="10" text-anchor="middle">1536-dim Semantic</text>
+
+        <rect x="185" y="160" width="135" height="60" rx="8" fill="#111a30" stroke="#ec4899" stroke-width="1.5"/>
+        <text x="252" y="187" fill="#f8fafc" font-size="12" font-weight="700" text-anchor="middle">BM25 Index</text>
+        <text x="252" y="205" fill="#94a3b8" font-size="10" text-anchor="middle">Exact Keyword/ID</text>
+
+        <line x1="320" y1="60" x2="375" y2="115" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrow)"/>
+        <line x1="320" y1="190" x2="375" y2="135" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+        <rect x="380" y="95" width="120" height="60" rx="8" fill="#111a30" stroke="#6366f1" stroke-width="1.5"/>
+        <text x="440" y="122" fill="#f8fafc" font-size="12" font-weight="700" text-anchor="middle">Hybrid Merge</text>
+        <text x="440" y="140" fill="#94a3b8" font-size="10" text-anchor="middle">Deduplicated Top-10</text>
+
+        <line x1="500" y1="125" x2="540" y2="125" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+        <rect x="545" y="95" width="120" height="60" rx="8" fill="#111a30" stroke="#f59e0b" stroke-width="1.5"/>
+        <text x="605" y="122" fill="#f8fafc" font-size="12" font-weight="700" text-anchor="middle">FlashRank</text>
+        <text x="605" y="140" fill="#94a3b8" font-size="10" text-anchor="middle">Cross-Encoder Top-3</text>
+
+        <line x1="665" y1="125" x2="700" y2="125" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+        <rect x="705" y="95" width="95" height="60" rx="8" fill="#111a30" stroke="#10b981" stroke-width="1.5"/>
+        <text x="752" y="122" fill="#f8fafc" font-size="12" font-weight="700" text-anchor="middle">LLM Answer</text>
+        <text x="752" y="140" fill="#94a3b8" font-size="10" text-anchor="middle">+ Page Citations</text>
+      </svg>
+    </div>
   </div>
 
   <script>
-    const sessionId = "session_" + Math.floor(Math.random() * 10000);
+    const sessionId = "session_" + Math.floor(Math.random() * 100000);
 
-    function highlightNode(id) {
-      document.querySelectorAll(".node-3d").forEach(n => n.classList.remove("active"));
-      if (id) document.getElementById(id).classList.add("active");
+    // --- Real Three.js 3D Vector Space Visualization ---
+    const container = document.getElementById("three-canvas");
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(55, container.clientWidth / container.clientHeight, 0.1, 1000);
+    camera.position.z = 18;
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setSize(container.clientWidth, container.clientHeight);
+    container.appendChild(renderer.domElement);
+
+    const gridHelper = new THREE.GridHelper(24, 24, 0x1e293b, 0x0f172a);
+    gridHelper.position.y = -5;
+    scene.add(gridHelper);
+
+    const chunkMeshes = {};
+    let queryMesh = null;
+    let beamLines = [];
+    let isProcessing = false;
+
+    function addChunkNode3D(chunkId, page) {
+      if (chunkMeshes[chunkId]) return;
+      const geo = new THREE.SphereGeometry(0.32, 16, 16);
+      const mat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+      const mesh = new THREE.Mesh(geo, mat);
+      const angle = chunkId * 0.85;
+      const radius = 3 + (chunkId % 6) * 0.9;
+      mesh.position.set(Math.cos(angle) * radius, ((page % 5) - 2) * 1.4, Math.sin(angle) * radius);
+      scene.add(mesh);
+      chunkMeshes[chunkId] = mesh;
+      document.getElementById("canvasLabel").innerText = `3D Vector Space: ${Object.keys(chunkMeshes).length} Indexed Nodes`;
     }
 
-    function animateVectors(sample) {
-      const bars = document.querySelectorAll(".bar");
-      bars.forEach((bar, i) => {
-        const val = sample && sample[i % sample.length] ? Math.abs(sample[i % sample.length]) * 260 : Math.random() * 34 + 8;
-        bar.style.height = Math.min(42, Math.max(8, val)) + "px";
+    function visualizeQuery3D(topChunkIds) {
+      beamLines.forEach(line => scene.remove(line));
+      beamLines = [];
+      if (queryMesh) scene.remove(queryMesh);
+
+      Object.values(chunkMeshes).forEach(m => {
+        m.material.color.setHex(0x38bdf8);
+        m.scale.set(1, 1, 1);
+      });
+
+      const qGeo = new THREE.OctahedronGeometry(0.55);
+      const qMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b, wireframe: true });
+      queryMesh = new THREE.Mesh(qGeo, qMat);
+      queryMesh.position.set(0, 2.5, 0);
+      scene.add(queryMesh);
+
+      topChunkIds.forEach(id => {
+        const target = chunkMeshes[id];
+        if (!target) return;
+        target.material.color.setHex(0x10b981);
+        target.scale.set(1.6, 1.6, 1.6);
+
+        const points = [queryMesh.position, target.position];
+        const lineGeo = new THREE.BufferGeometry().setFromPoints(points);
+        const lineMat = new THREE.LineBasicMaterial({ color: 0x10b981 });
+        const line = new THREE.Line(lineGeo, lineMat);
+        scene.add(line);
+        beamLines.push(line);
       });
     }
 
-    function addLog(step, data, type = "") {
-      const logs = document.getElementById("logs");
-      const div = document.createElement("div");
-      div.className = `log-card ${type}`;
-      div.innerHTML = `<div class="log-head">${step}</div><div class="log-body">${JSON.stringify(data, null, 2)}</div>`;
-      logs.appendChild(div);
-      logs.scrollTop = logs.scrollHeight;
+    function renderLoop() {
+      requestAnimationFrame(renderLoop);
+      if (isProcessing) {
+        scene.rotation.y += 0.012;
+      } else {
+        scene.rotation.y += 0.002;
+      }
+      renderer.render(scene, camera);
+    }
+    renderLoop();
+
+    window.addEventListener("resize", () => {
+      camera.aspect = container.clientWidth / container.clientHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(container.clientWidth, container.clientHeight);
+    });
+
+    // --- UI Helpers ---
+    function toggleModal(open) {
+      document.getElementById("archModal").classList.toggle("open", open);
     }
 
-    async function readSSE(response, onEvent) {
-      const reader = response.body.getReader();
+    function setActiveCard(id) {
+      document.querySelectorAll(".stage-card").forEach(c => c.classList.remove("active"));
+      if (id) document.getElementById(id).classList.add("active");
+    }
+
+    function appendLog(step, data, cls = "") {
+      const box = document.getElementById("logs");
+      const el = document.createElement("div");
+      el.className = `log-entry ${cls}`;
+      el.innerHTML = `<div class="log-title">${step}</div><div class="log-json">${JSON.stringify(data, null, 2)}</div>`;
+      box.appendChild(el);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    async function readSSE(res, handler) {
+      const reader = res.body.getReader();
       const decoder = new TextDecoder();
-      let buffer = "";
+      let buf = "";
       while (true) {
         const { value, done } = await reader.read();
         if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const parts = buffer.split("\n\n");
-        buffer = parts.pop();
-        for (const part of parts) {
-          if (part.startsWith("data: ")) {
-            onEvent(JSON.parse(part.slice(6)));
-          }
+        buf += decoder.decode(value, { stream: true });
+        const events = buf.split("\n\n");
+        buf = events.pop();
+        for (const ev of events) {
+          if (ev.startsWith("data: ")) handler(JSON.parse(ev.slice(6)));
         }
       }
     }
 
+    async function syncStatus() {
+      const res = await fetch("/status");
+      const data = await res.json();
+      const badge = document.getElementById("statusBadge");
+      badge.innerText = `${data.total_chunks} Chunks`;
+      if (data.total_chunks > 0) badge.classList.add("ready");
+      for (let i = 0; i < data.total_chunks; i++) addChunkNode3D(i, 1);
+    }
+    syncStatus();
+
+    async function resetSystem() {
+      const fd = new FormData();
+      fd.append("session_id", sessionId);
+      await fetch("/reset", { method: "POST", body: fd });
+      Object.values(chunkMeshes).forEach(m => scene.remove(m));
+      for (const k in chunkMeshes) delete chunkMeshes[k];
+      beamLines.forEach(l => scene.remove(l));
+      if (queryMesh) scene.remove(queryMesh);
+      document.getElementById("logs").innerHTML = "";
+      document.getElementById("statusBadge").innerText = "0 Chunks";
+      document.getElementById("statusBadge").classList.remove("ready");
+      document.getElementById("canvasLabel").innerText = "3D Vector Space: 0 Indexed Nodes";
+    }
+
     async function uploadPDF() {
-      const fileInput = document.getElementById("pdfFile");
-      if (!fileInput.files.length) return alert("Pehle koi PDF file select karein!");
+      const input = document.getElementById("pdfFile");
+      if (!input.files.length) return alert("Please choose a PDF file first.");
 
       const btn = document.getElementById("uploadBtn");
-      const badge = document.getElementById("statusBadge");
       btn.disabled = true;
       btn.innerText = "Indexing...";
-      badge.innerText = "Indexing PDF...";
-      badge.classList.remove("ready");
+      isProcessing = true;
       document.getElementById("logs").innerHTML = "";
 
-      const formData = new FormData();
-      formData.append("file", fileInput.files[0]);
+      const fd = new FormData();
+      fd.append("file", input.files[0]);
 
       try {
-        const res = await fetch("/stream/upload", { method: "POST", body: formData });
+        const res = await fetch("/stream/upload", { method: "POST", body: fd });
         await readSSE(res, (ev) => {
           if (ev.step === "INGESTION_START") {
-            highlightNode("node-ingest");
-            document.getElementById("stat-ingest").innerText = `Pages: ${ev.data.total_pages}`;
-            addLog(ev.step, ev.data);
+            setActiveCard("card-ingest");
+            document.getElementById("info-ingest").innerText = `${ev.data.file} (${ev.data.total_pages} pages)`;
+            appendLog(ev.step, ev.data);
           } else if (ev.step === "CHUNKING") {
-            highlightNode("node-ingest");
-            document.getElementById("stat-ingest").innerText = `Chunk #${ev.data.chunk_id} (${ev.data.tokens} tokens)`;
-            addLog(ev.step, ev.data);
+            addChunkNode3D(ev.data.chunk_id, ev.data.page);
+            document.getElementById("info-ingest").innerText = `Chunk #${ev.data.chunk_id} (${ev.data.tokens} tokens)`;
+            appendLog(ev.step, ev.data);
           } else if (ev.step === "EMBEDDING_DONE") {
-            highlightNode("node-embed");
-            document.getElementById("stat-embed").innerText = `${ev.data.chunks_embedded} Vectors Stored`;
-            document.getElementById("vectorText").innerText = `Sample Weights: [${ev.data.sample_vector.join(", ")}]`;
-            animateVectors(ev.data.sample_vector);
-            addLog(ev.step, ev.data, "embed");
+            setActiveCard("card-embed");
+            document.getElementById("ms-ingest").innerText = `${ev.data.chunking_ms} ms`;
+            document.getElementById("ms-embed").innerText = `${ev.data.duration_ms} ms`;
+            document.getElementById("info-embed").innerText = `${ev.data.chunks_embedded} vectors (${ev.data.model})`;
+            document.getElementById("vectorWeightsPill").innerText = `Vector[0..5]: [${ev.data.sample_vector.slice(0, 6).join(", ")}]`;
+            appendLog(ev.step, ev.data, "embed");
           } else if (ev.step === "INDEXING_COMPLETE") {
-            highlightNode("node-bm25");
-            document.getElementById("stat-bm25").innerText = `${ev.data.total_indexed_chunks} Chunks Indexed`;
-            badge.innerText = `Ready (${ev.data.total_indexed_chunks} Chunks)`;
+            setActiveCard("card-bm25");
+            document.getElementById("ms-bm25").innerText = `${ev.data.bm25_ms} ms`;
+            document.getElementById("info-bm25").innerText = `${ev.data.total_indexed_chunks} total chunks`;
+            const badge = document.getElementById("statusBadge");
+            badge.innerText = `${ev.data.total_indexed_chunks} Chunks Ready`;
             badge.classList.add("ready");
-            addLog(ev.step, ev.data, "done");
+            appendLog(ev.step, ev.data, "done");
             const chat = document.getElementById("chat-box");
-            chat.innerHTML += `<div class="msg bot"><b>System:</b> "${ev.data.file}" successfully index ho gayi hai (${ev.data.total_indexed_chunks} chunks). Ab aap sawaal pooch sakte hain!</div>`;
+            chat.innerHTML += `<div class="msg bot">Indexed <b>${ev.data.file}</b> in <b>${ev.data.total_pipeline_ms} ms</b> (${ev.data.total_indexed_chunks} total chunks).</div>`;
           } else if (ev.step === "ERROR") {
-            addLog(ev.step, ev.data, "err");
-            alert("Error: " + ev.data.message);
+            appendLog(ev.step, ev.data, "err");
           }
         });
-      } catch (err) {
-        alert("Server se connection nahi ho paya: " + err.message);
       } finally {
+        isProcessing = false;
         btn.disabled = false;
         btn.innerText = "Index PDF";
       }
@@ -295,52 +453,59 @@
       if (!query) return;
       input.value = "";
 
-      const sendBtn = document.getElementById("sendBtn");
-      sendBtn.disabled = true;
+      const btn = document.getElementById("sendBtn");
+      btn.disabled = true;
+      isProcessing = true;
 
       const chat = document.getElementById("chat-box");
       chat.innerHTML += `<div class="msg user">${query}</div>`;
       chat.scrollTop = chat.scrollHeight;
       document.getElementById("logs").innerHTML = "";
 
-      const formData = new FormData();
-      formData.append("query", query);
-      formData.append("session_id", sessionId);
+      const fd = new FormData();
+      fd.append("query", query);
+      fd.append("session_id", sessionId);
 
       try {
-        const res = await fetch("/stream/ask", { method: "POST", body: formData });
+        const res = await fetch("/stream/ask", { method: "POST", body: fd });
         await readSSE(res, (ev) => {
           if (ev.step === "MEMORY_CONTEXT" || ev.step === "QUERY_REWRITTEN") {
-            addLog(ev.step, ev.data);
+            appendLog(ev.step, ev.data);
           } else if (ev.step === "HYBRID_RETRIEVAL") {
-            highlightNode("node-hybrid");
-            animateVectors();
-            document.getElementById("stat-hybrid").innerText = `Dense: ${ev.data.dense_count} | BM25: ${ev.data.bm25_count}`;
-            addLog(ev.step, ev.data, "embed");
+            setActiveCard("card-hybrid");
+            document.getElementById("ms-hybrid").innerText = `${ev.data.duration_ms} ms`;
+            document.getElementById("info-hybrid").innerText = `Dense: ${ev.data.dense_count} | BM25: ${ev.data.bm25_count}`;
+            document.getElementById("vectorWeightsPill").innerText = `QueryVec[0..5]: [${ev.data.query_vector_sample.slice(0, 6).join(", ")}]`;
+            appendLog(ev.step, ev.data, "embed");
           } else if (ev.step === "RERANKING_DONE") {
-            highlightNode("node-rerank");
-            const topScore = ev.data.top_chunks[0]?.score || 0;
-            document.getElementById("stat-rerank").innerText = `Top Score: ${topScore}`;
-            addLog(ev.step, ev.data, "rerank");
+            setActiveCard("card-rerank");
+            document.getElementById("ms-rerank").innerText = `${ev.data.duration_ms} ms`;
+            const topScore = ev.data.top_chunks[0]?.score ?? 0;
+            document.getElementById("info-rerank").innerText = `Top relevance: ${topScore}`;
+            visualizeQuery3D(ev.data.top_chunks.map(c => c.id));
+            appendLog(ev.step, ev.data, "rerank");
           } else if (ev.step === "LLM_GENERATING") {
-            highlightNode("node-llm");
-            document.getElementById("stat-llm").innerText = `Generating (${ev.data.prompt_tokens} prompt tokens)...`;
-            addLog(ev.step, ev.data);
+            setActiveCard("card-llm");
+            document.getElementById("info-llm").innerText = `Generating (${ev.data.prompt_tokens} prompt tokens)...`;
+            appendLog(ev.step, ev.data);
           } else if (ev.step === "COMPLETED") {
-            highlightNode("node-llm");
-            document.getElementById("stat-llm").innerText = `Total Tokens: ${ev.data.total_tokens || 0}`;
-            addLog(ev.step, ev.data, "done");
+            setActiveCard("card-llm");
+            document.getElementById("ms-llm").innerText = `${ev.data.llm_ms ?? 0} ms`;
+            document.getElementById("info-llm").innerText = `${ev.data.total_tokens ?? 0} total tokens`;
+            appendLog(ev.step, ev.data, "done");
           } else if (ev.step === "FINAL_ANSWER") {
-            chat.innerHTML += `<div class="msg bot">${ev.data.answer}</div>`;
+            const meta = ev.data.latency_ms
+              ? `<div class="msg-meta">Total Latency: ${ev.data.latency_ms.total} ms • Tokens: ${ev.data.tokens.total}</div>`
+              : "";
+            chat.innerHTML += `<div class="msg bot">${ev.data.answer}${meta}</div>`;
             chat.scrollTop = chat.scrollHeight;
           } else if (ev.step === "ERROR") {
-            addLog(ev.step, ev.data, "err");
+            appendLog(ev.step, ev.data, "err");
           }
         });
-      } catch (err) {
-        chat.innerHTML += `<div class="msg bot">Connection Error: ${err.message}</div>`;
       } finally {
-        sendBtn.disabled = false;
+        isProcessing = false;
+        btn.disabled = false;
       }
     }
   </script>
