@@ -99,3 +99,18 @@ class WorkspaceAPITest(TestCase):
         self.assertNotIn("private model response", result.text)
         self.assertEqual([event["step"] for event in events(result)], ["ERROR", "FINAL_ANSWER"])
         self.assertFalse(self.client.get("/status").json()["busy"])
+
+    def test_reset_does_not_reuse_stale_conversation_history(self):
+        self.engine.query.return_value = {
+            "answer": "See the guide.", "citations": [{"source": "guide.pdf", "page": 1}],
+        }
+        def ask(session_id, query):
+            return self.client.post("/ask", data={"session_id": session_id, "query": query})
+
+        self.assertEqual(ask("first", "First question").status_code, 200)
+        self.assertEqual(ask("second", "Other tab").status_code, 200)
+        self.assertEqual(ask("first", "Follow-up").status_code, 200)
+        self.assertIn("First question", self.engine.query.call_args.kwargs["chat_history"])
+        self.assertEqual(self.client.post("/reset", data={"session_id": "second"}).status_code, 200)
+        self.assertEqual(ask("first", "New corpus").status_code, 200)
+        self.assertEqual(self.engine.query.call_args.kwargs["chat_history"], "")

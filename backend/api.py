@@ -4,6 +4,7 @@ import os
 import queue
 import threading
 from pathlib import Path
+from uuid import uuid4
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
@@ -31,6 +32,7 @@ app = FastAPI(title="Hybrid RAG Workspace API")
 engine = HybridRAGEngine(api_key=OPENAI_API_KEY)
 memory = ConversationMemory(storage_path=str(BASE_DIR / "chat_memory.json"))
 operation = threading.Lock()
+history_scope = uuid4().hex
 
 
 @app.get("/")
@@ -139,19 +141,25 @@ def validate_query(query):
 
 
 def answer(query, session_id, callback=None):
-    history = memory.get_formatted_history(session_id)
+    scoped_id = f"{history_scope}:{session_id}"
+    history = memory.get_formatted_history(scoped_id)
     result = engine.query(query, chat_history=history, callback=callback)
-    if engine.chunks_store:
-        memory.add_message(session_id, "user", query)
-        memory.add_message(session_id, "assistant", result["answer"])
+    if result.get("citations"):
+        try:
+            memory.add_turn(scoped_id, query, result["answer"])
+        except OSError:
+            log.warning("Could not save conversation history; returning the current answer.")
     return result
 
 
 @app.post("/reset")
 def reset_system(session_id: str = Form("default", max_length=128)):
     def reset():
+        global history_scope
+        # Changing the corpus also invalidates old follow-up context.
+        memory.clear_session(f"{history_scope}:{session_id}")
         engine.reset_index()
-        memory.clear_session(session_id)
+        history_scope = uuid4().hex
         return {"status": "reset_complete"}
 
     return run_operation(reset)
