@@ -7,7 +7,9 @@ from openai import OpenAI
 from pypdf import PdfReader
 from qdrant_client import QdrantClient
 from qdrant_client.models import Distance, PointStruct, VectorParams
-from rank_bm25 import BM25Okapi
+from .retrieval import build_keyword_index, keyword_hits
+
+VECTOR_DIMENSION = 1536
 
 
 class PDFIndexError(ValueError):
@@ -31,7 +33,7 @@ class HybridRAGEngine:
     def _init_collection(self):
         self.qdrant.recreate_collection(
             collection_name=self.collection_name,
-            vectors_config=VectorParams(size=1536, distance=Distance.COSINE),
+            vectors_config=VectorParams(size=VECTOR_DIMENSION, distance=Distance.COSINE),
         )
 
     def reset_index(self):
@@ -45,14 +47,19 @@ class HybridRAGEngine:
             callback({"step": step, "timestamp": round(time.time(), 3), "data": data})
 
     def count_tokens(self, text: str) -> int:
-        return len(self.tokenizer.encode(text))
+        return len(self.tokenizer.encode_ordinary(text))
 
     def _get_embeddings(self, texts: List[str]) -> List[List[float]]:
         response = self.llm.embeddings.create(
             input=texts,
             model=self.embedding_model,
         )
-        return [item.embedding for item in response.data]
+        items = sorted(response.data, key=lambda item: item.index)
+        if [item.index for item in items] != list(range(len(texts))):
+            raise RuntimeError("Embedding response indices did not match the requested text.")
+        if any(len(item.embedding) != VECTOR_DIMENSION for item in items):
+            raise RuntimeError("Embedding response used an unexpected vector dimension.")
+        return [item.embedding for item in items]
 
     def ingest_pdf(self, file_path: str, callback: Optional[Callable] = None):
         total_start = time.perf_counter()
@@ -104,13 +111,15 @@ class HybridRAGEngine:
         if not new_chunks:
             raise PDFIndexError("No extractable text found. Try a text-based PDF or run OCR first.")
 
+        combined_chunks = [*self.chunks_store, *new_chunks]
+        t2 = time.perf_counter()
+        keyword_index = build_keyword_index(chunk["text"] for chunk in combined_chunks)
+        bm25_ms = round((time.perf_counter() - t2) * 1000, 1)
         t1 = time.perf_counter()
         vectors = []
         for start in range(0, len(new_chunks), 64):
             batch = new_chunks[start:start + 64]
             vectors.extend(self._get_embeddings([chunk["text"] for chunk in batch]))
-        if len(vectors) != len(new_chunks):
-            raise RuntimeError("Embedding response count did not match the requested chunks.")
         points = [
             PointStruct(id=c["id"], vector=vec, payload=c)
             for c, vec in zip(new_chunks, vectors)
@@ -121,19 +130,15 @@ class HybridRAGEngine:
         self._emit(callback, "EMBEDDING_DONE", {
             "chunks_embedded": len(new_chunks),
             "model": self.embedding_model,
-            "vector_dim": 1536,
+            "vector_dim": VECTOR_DIMENSION,
             "duration_ms": embed_ms,
             "chunking_ms": chunk_ms,
             "sample_vector": [round(x, 4) for x in vectors[0][:12]],
         })
 
-        t2 = time.perf_counter()
-        self.chunks_store.extend(new_chunks)
-        if filename not in self.indexed_files:
-            self.indexed_files.append(filename)
-        tokenized_corpus = [c["text"].lower().split() for c in self.chunks_store]
-        self.bm25 = BM25Okapi(tokenized_corpus)
-        bm25_ms = round((time.perf_counter() - t2) * 1000, 1)
+        self.chunks_store = combined_chunks
+        self.indexed_files = [*self.indexed_files, filename]
+        self.bm25 = keyword_index
         total_ms = round((time.perf_counter() - total_start) * 1000, 1)
 
         self._emit(callback, "INDEXING_COMPLETE", {
@@ -199,12 +204,9 @@ class HybridRAGEngine:
             )
         dense_results = {hit.payload["id"]: hit.payload for hit in dense_hits}
 
-        bm25_scores = self.bm25.get_scores(standalone_query.lower().split())
-        top_bm25_idx = sorted(range(len(bm25_scores)), key=lambda i: bm25_scores[i], reverse=True)[:5]
         sparse_results = {
             self.chunks_store[i]["id"]: self.chunks_store[i]
-            for i in top_bm25_idx
-            if bm25_scores[i] > 0
+            for i in keyword_hits(self.bm25, standalone_query, limit=5)
         }
 
         combined = {**dense_results, **sparse_results}
