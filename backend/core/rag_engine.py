@@ -10,9 +10,13 @@ from qdrant_client.models import Distance, PointStruct, VectorParams
 from rank_bm25 import BM25Okapi
 
 
+class PDFIndexError(ValueError):
+    """A readable error for a PDF that cannot be indexed."""
+
+
 class HybridRAGEngine:
     def __init__(self, api_key: str):
-        self.llm = OpenAI(api_key=api_key)
+        self.llm = OpenAI(api_key=api_key, timeout=45.0, max_retries=1)
         self.embedding_model = "text-embedding-3-small"
         self.llm_model = "gpt-4o-mini"
         self.reranker = Ranker(model_name="ms-marco-MiniLM-L-12-v2")
@@ -53,6 +57,10 @@ class HybridRAGEngine:
     def ingest_pdf(self, file_path: str, callback: Optional[Callable] = None):
         total_start = time.perf_counter()
         reader = PdfReader(file_path)
+        if reader.is_encrypted:
+            raise PDFIndexError("This PDF is password-protected. Upload an unlocked copy.")
+        if len(reader.pages) > 200:
+            raise PDFIndexError("PDFs must contain 200 pages or fewer.")
         filename = os.path.basename(file_path)
         new_chunks = []
 
@@ -72,6 +80,8 @@ class HybridRAGEngine:
                 chunk_text = " ".join(words[i:i + chunk_size])
                 if not chunk_text.strip():
                     continue
+                if len(new_chunks) >= 3_000:
+                    raise PDFIndexError("This PDF has too much text to index at once. Split it and try again.")
                 chunk_data = {
                     "id": len(self.chunks_store) + len(new_chunks),
                     "text": chunk_text,
@@ -90,11 +100,15 @@ class HybridRAGEngine:
         chunk_ms = round((time.perf_counter() - t0) * 1000, 1)
 
         if not new_chunks:
-            self._emit(callback, "ERROR", {"message": "No extractable text found in PDF."})
-            return
+            raise PDFIndexError("No extractable text found. Try a text-based PDF or run OCR first.")
 
         t1 = time.perf_counter()
-        vectors = self._get_embeddings([c["text"] for c in new_chunks])
+        vectors = []
+        for start in range(0, len(new_chunks), 64):
+            batch = new_chunks[start:start + 64]
+            vectors.extend(self._get_embeddings([chunk["text"] for chunk in batch]))
+        if len(vectors) != len(new_chunks):
+            raise RuntimeError("Embedding response count did not match the requested chunks.")
         points = [
             PointStruct(id=c["id"], vector=vec, payload=c)
             for c, vec in zip(new_chunks, vectors)
