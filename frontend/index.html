@@ -4,9 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#080c17" />
-  <title>Hybrid-Search Enterprise RAG — 3D Architecture Studio</title>
+  <title>Hybrid RAG Studio · Document Workbench</title>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
   <style>
     * { box-sizing: border-box; }
     body {
@@ -151,41 +150,138 @@
       *, *::before, *::after { transition: none !important; }
       .stage-card.active { transform: none; }
     }
+    :root {
+      color-scheme: dark;
+      --mint: #98e8c8; --ink: #081713; --paper: #0c151c; --panel: #101c24; --line: #2b3b46;
+    }
+    body {
+      align-content: start; align-items: start;
+      grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+      gap: clamp(14px, 2.1vw, 28px);
+      background: radial-gradient(ellipse at 15% 0, #19332d 0, transparent 46%), #0a1219;
+    }
+    .masthead { grid-column: 1 / -1; border-bottom: 1px solid var(--line); padding-bottom: clamp(20px, 3vw, 42px); }
+    .brandline { display: flex; justify-content: space-between; flex-wrap: wrap; align-items: center; gap: 14px; }
+    .brand { display: flex; gap: 9px; align-items: center; color: #c8dcdb; font-size: 12px; letter-spacing: .13em; font-weight: 700; text-transform: uppercase; }
+    .brand svg { border-radius: 9px; background: var(--mint); color: var(--ink); padding: 6px; }
+    .masthead h1 { font-size: clamp(34px, 6vw, 70px); line-height: 1.02; letter-spacing: -.05em; margin: 24px 0 10px; }
+    .masthead p { max-width: 56ch; font-size: clamp(15px, 1.4vw, 18px); margin: 0; }
+    .workspace, .telemetry-panel { background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: clamp(14px, 2vw, 23px); }
+    .workspace { gap: 14px; }
+    .section-title { font-size: clamp(17px, 2vw, 22px); letter-spacing: -.02em; }
+    .eyebrow { color: var(--mint); }
+    .btn-primary { background: var(--mint); color: var(--ink); font: 700 14px 'DM Sans', sans-serif; }
+    .btn-primary:hover { background: #bdf6de; }
+    .btn-ghost { background: #192730; border-color: #3a505e; }
+    .btn-ghost:hover { background: #29404d; }
+    .workstep { padding: 0; margin: 0; list-style: none; display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px; }
+    .workstep li { min-width: 0; padding: 8px; border-radius: 8px; background: #15242d; color: #b1c3ce; font-size: 12px; font-weight: 700; }
+    .workstep li[aria-current="step"] { color: var(--ink); background: var(--mint); }
+    .workstep li span { margin-right: 4px; opacity: .85; font-variant-numeric: tabular-nums; }
+    .upload-box { margin: 0; border-color: #688f83; background: #112621; }
+    .upload-box.is-dragging { background: #23493e; border-color: #d1fae5; }
+    .upload-box .intro { flex: 1 0 100%; margin: -3px 0 0; }
+    .upload-label { letter-spacing: -.015em; font-size: 17px; }
+    .file-selection { min-height: 1em; flex-basis: 100%; color: #b6cbd4; font-size: 12px; overflow-wrap: anywhere; }
+    .library { border: 1px solid var(--line); border-radius: 10px; background: #121f28; }
+    .library summary, .diagnostics > summary { padding: 10px 12px; color: #d8e8ed; cursor: pointer; font-weight: 700; font-size: 13px; }
+    .library ul { margin: 0 12px 12px; padding-left: 20px; color: #c2d2dc; font-size: 13px; overflow-wrap: anywhere; max-height: 130px; overflow-y: auto; }
+    .library li + li { margin-top: 4px; }
+    .library p { margin: 0 12px 12px; color: #b6cbd4; font-size: 13px; }
+    .ask-heading { margin-top: 4px; }
+    #chat-box { margin: 0; background: var(--paper); border-color: var(--line); min-height: 170px; }
+    .msg.user { background: #1d4438; }
+    .msg.bot { background: #15242e; border-color: #304754; }
+    .msg.answer { width: min(100%, 70ch); max-width: 100%; }
+    .answer-head { display: flex; gap: 12px; align-items: center; justify-content: space-between; color: var(--mint); margin: 0 0 6px; }
+    .answer-head button { min-height: 34px; }
+    .msg-meta { font-size: 12px; border-color: var(--line); color: #b4c9d5; padding-top: 8px; }
+    .msg-meta details > summary { cursor: pointer; font-weight: 700; }
+    .msg-meta p { margin: 6px 0 0; }
+    .sources { display: flex; flex-wrap: wrap; gap: 5px; padding-left: 0 !important; list-style: none; }
+    .source-ref { background: #203742; padding: 4px 7px; border-radius: 6px; }
+    .prompt-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    .prompt-bar > span { font-size: 12px; color: #b6cbd4; margin-right: 2px; }
+    .prompt-bar button { padding: 5px 9px; min-height: 36px; }
+    .feedback { margin: 0; }
+    .stage-card { border-color: var(--line); background: #14222a; }
+    .stage-card.active { background: #1d3037; }
+    .stage-info { overflow-wrap: anywhere; }
+    .diagnostics { border: 1px solid var(--line); border-radius: 12px; overflow: clip; }
+    .diagnostics > summary { background: #14222a; }
+    .diagnostics-content { display: grid; gap: 10px; padding: 10px; }
+    .map-view { position: relative; height: 100%; }
+    .map-view canvas { display: block; }
+    [hidden] { display: none !important; }
+    @media (max-width: 980px) { body { grid-template-columns: minmax(0,1fr); } }
+    @media (max-width: 520px) {
+      .workspace { gap: 12px; }
+      .masthead h1 { margin-top: 18px; }
+      .workstep li { font-size: 11px; padding-inline: 5px; }
+      .workstep li span { margin-right: 2px; }
+      .brandline { gap: 10px; }
+    }
   </style>
 </head>
 <body>
 
-  <main class="workspace" aria-labelledby="studioTitle">
-    <div class="top-bar">
-      <div><p class="eyebrow">Document workspace</p><h1 id="studioTitle">Hybrid RAG Studio</h1>
-        <p class="intro">Index a PDF, ask a question, and trace the answer back to its source.</p></div>
+  <header class="masthead">
+    <div class="brandline">
+      <div class="brand"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5 9-5Zm9 9-9 5-9-5m18 4-9 5-9-5"/></svg> Research Workbench</div>
       <div class="actions">
         <span id="statusBadge" class="badge" role="status">Checking index…</span>
         <button class="btn-ghost" onclick="toggleModal(true)">Architecture</button>
-        <button id="resetBtn" class="btn-ghost" onclick="resetSystem()">Reset index</button>
       </div>
     </div>
+    <h1 id="studioTitle">Hybrid RAG Studio</h1>
+    <p class="intro">Ask questions about your PDFs and see which pages the answer used.</p>
+  </header>
 
-    <div class="upload-box">
-      <label class="upload-label" for="pdfFile">Add a document</label>
-      <input type="file" id="pdfFile" accept=".pdf,application/pdf" />
-      <button id="uploadBtn" class="btn-primary" onclick="uploadPDF()">Index PDF</button>
+  <main class="workspace" aria-labelledby="workspaceTitle">
+    <h2 class="section-title" id="workspaceTitle">Document workbench</h2>
+    <ol class="workstep" aria-label="Workflow progress">
+      <li id="step-index" aria-current="step"><span>01</span> Index PDF</li>
+      <li id="step-ask"><span>02</span> Ask a question</li>
+      <li id="step-review"><span>03</span> Review sources</li>
+    </ol>
+
+    <form class="upload-box" id="uploadForm">
+      <label class="upload-label" for="pdfFile">Add a PDF</label>
+      <p class="intro" id="dropHint">Drop or browse for one PDF (up to 20 MiB). Upload starts only when you select Index PDF.</p>
+      <input type="file" id="pdfFile" accept=".pdf,application/pdf" aria-describedby="dropHint" />
+      <button id="uploadBtn" class="btn-primary" type="submit" disabled>Index PDF</button>
+      <div id="fileSelection" class="file-selection" aria-live="polite" hidden></div>
+    </form>
+
+    <details class="library" id="documentLibrary">
+      <summary id="libraryLabel">Indexed documents</summary>
+      <p id="libraryEmpty">Checking the index…</p>
+      <p><button id="refreshBtn" class="btn-ghost" type="button">Refresh status</button></p>
+      <ul id="libraryList" hidden></ul>
+      <p><button id="resetBtn" class="btn-ghost" type="button" onclick="resetSystem()">Reset index</button></p>
+    </details>
+
+    <h2 class="section-title ask-heading" id="questionTitle">Ask your documents</h2>
+    <div id="chat-box" role="log" aria-labelledby="questionTitle" tabindex="0">
+      <div class="msg bot" id="welcomeMessage">Select a PDF and choose Index PDF. Once it’s indexed, ask about the document. Sources appear beneath each answer when available.</div>
     </div>
-
-    <div id="chat-box" role="log" aria-label="Conversation" tabindex="0">
-      <div class="msg bot">Select a PDF and choose <b>Index PDF</b>. Once it’s indexed, ask about the document. Sources appear beneath each answer when available.</div>
+    <div class="prompt-bar" role="group" aria-label="Example questions">
+      <span>Try</span>
+      <button type="button" class="btn-ghost" data-prompt="Summarize the main points of the indexed documents.">Summarize</button>
+      <button type="button" class="btn-ghost" data-prompt="Which terms or definitions are most important in the indexed documents?">Key terms</button>
+      <button type="button" class="btn-ghost" data-prompt="What conclusions are supported by the indexed documents?">Conclusions</button>
     </div>
-
     <form class="input-row" onsubmit="event.preventDefault(); askQuery()">
       <label class="sr-only" for="queryInput">Question about your document</label>
-      <input type="text" id="queryInput" placeholder="Ask about your PDF…" required />
+      <input type="text" id="queryInput" maxlength="4000" placeholder="Ask about your PDFs…" required />
       <button id="sendBtn" class="btn-primary" type="submit">Ask</button>
     </form>
     <p id="feedback" class="feedback" role="status"></p>
+    <p id="copyStatus" class="sr-only" role="status"></p>
   </main>
 
   <aside class="telemetry-panel" aria-labelledby="pipelineTitle">
-    <div><p class="eyebrow">Live diagnostics</p><h2 class="section-title" id="pipelineTitle">Retrieval pipeline</h2></div>
+    <div><p class="eyebrow">How your answer was found</p><h2 class="section-title" id="pipelineTitle">Retrieval pipeline</h2><p class="intro">Follow the active stage, then open diagnostics to inspect event details.</p></div>
     <div class="pipeline-grid">
       <div class="stage-card" id="card-ingest" style="--accent:#38bdf8;">
         <div class="stage-top"><span class="stage-tag">01. Ingestion</span><span class="stage-ms" id="ms-ingest">-- ms</span></div>
@@ -219,21 +315,26 @@
 
       <div class="stage-card" id="card-llm" style="--accent:#10b981;">
         <div class="stage-top"><span class="stage-tag">06. Generation</span><span class="stage-ms" id="ms-llm">-- ms</span></div>
-        <div class="stage-name">GPT-4o-mini Answer</div>
+        <div class="stage-name" id="modelLabel">Answer generation</div>
         <div class="stage-info" id="info-llm">0 tokens used</div>
       </div>
     </div>
 
-    <div class="canvas-wrapper">
-      <div class="canvas-overlay">
-        <span class="overlay-pill" id="canvasLabel">Chunk map · 0 nodes</span>
-        <span class="overlay-pill" id="vectorWeightsPill">Awaiting embeddings</span>
+    <details class="diagnostics" id="diagnostics">
+      <summary>Pipeline diagnostics</summary>
+      <div class="diagnostics-content">
+        <button id="mapToggle" class="btn-ghost" type="button" aria-controls="mapPanel" aria-expanded="false">Load 3D chunk map</button>
+        <div class="canvas-wrapper" id="mapPanel" hidden>
+          <div class="canvas-overlay">
+            <span class="overlay-pill" id="canvasLabel">Chunk map · 0 nodes</span>
+            <span class="overlay-pill" id="vectorWeightsPill">Awaiting embeddings</span>
+          </div>
+          <div id="three-canvas" aria-hidden="true"></div>
+        </div>
+        <h3 class="section-title" id="eventsTitle">Pipeline activity</h3>
+        <div class="logs-box" id="logs" role="region" aria-labelledby="eventsTitle" tabindex="0"><p class="intro">Events will appear here as you index or ask.</p></div>
       </div>
-      <div id="three-canvas" aria-hidden="true"></div>
-    </div>
-
-    <h2 class="section-title" id="eventsTitle">Pipeline activity</h2>
-    <div class="logs-box" id="logs" role="region" aria-labelledby="eventsTitle" tabindex="0"><p class="intro">Events will appear here as you index or ask.</p></div>
+    </details>
   </aside>
 
   <!-- Real SVG Architecture Diagram Modal -->
@@ -288,31 +389,102 @@
   </dialog>
 
   <script>
-    const sessionId = "session_" + Math.floor(Math.random() * 100000);
+    const sessionId = globalThis.crypto?.randomUUID?.() ?? ("session_" + Math.random().toString(36).slice(2));
 
     // --- Real Three.js 3D Vector Space Visualization ---
     const container = document.getElementById("three-canvas");
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
     let scene, camera, renderer;
-    try {
-      if (typeof THREE === "undefined") throw new Error("Three.js unavailable");
+    const mapPanel = document.getElementById("mapPanel");
+    const mapToggle = document.getElementById("mapToggle");
+    const diagnostics = document.getElementById("diagnostics");
+    const sampleNodes = new Map();
+    let selectedChunks = [];
+    let indexCount = 0;
+    let renderFrame = 0;
+
+    function mapVisible() {
+      return renderer && diagnostics.open && !mapPanel.hidden && !document.hidden;
+    }
+
+    function drawMap() {
+      renderFrame = 0;
+      if (!mapVisible()) return;
+      if (!reducedMotion.matches) scene.rotation.y += isProcessing ? 0.012 : 0.002;
+      renderer.render(scene, camera);
+      if (!reducedMotion.matches) renderFrame = requestAnimationFrame(drawMap);
+    }
+
+    function requestMapDraw() {
+      if (!renderFrame && mapVisible()) renderFrame = requestAnimationFrame(drawMap);
+    }
+
+    function resizeMap() {
+      if (!renderer || !container.clientWidth || !container.clientHeight) return;
+      camera.aspect = container.clientWidth / container.clientHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(container.clientWidth, container.clientHeight);
+      requestMapDraw();
+    }
+
+    function initMap() {
       scene = new THREE.Scene();
-      camera = new THREE.PerspectiveCamera(55, container.clientWidth / container.clientHeight, 0.1, 1000);
+      camera = new THREE.PerspectiveCamera(55, 1, 0.1, 1000);
       camera.position.z = 18;
       renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-      renderer.setSize(container.clientWidth, container.clientHeight);
       container.appendChild(renderer.domElement);
-      const grid = new THREE.GridHelper(24, 24, 0x1e293b, 0x0f172a);
+      const grid = new THREE.GridHelper(24, 24, 0x314d50, 0x223739);
       grid.position.y = -5;
       scene.add(grid);
-    } catch {
-      renderer = null;
-      const fallback = document.createElement("p");
-      fallback.className = "canvas-fallback";
-      fallback.textContent = "3D preview unavailable. The pipeline and document tools still work.";
-      container.replaceWith(fallback);
+      for (const [id, page] of sampleNodes) addChunkNode3D(id, page);
+      if (selectedChunks.length) visualizeQuery3D(selectedChunks);
+      new ResizeObserver(resizeMap).observe(container);
+      setIndexCount(indexCount);
+      resizeMap();
     }
+
+    mapToggle.addEventListener("click", async () => {
+      mapPanel.hidden = !mapPanel.hidden;
+      mapToggle.setAttribute("aria-expanded", String(!mapPanel.hidden));
+      mapToggle.textContent = mapPanel.hidden ? "Show 3D chunk map" : "Hide 3D chunk map";
+      if (mapPanel.hidden) return;
+      if (renderer || container.querySelector(".canvas-fallback")) {
+        resizeMap();
+        return;
+      }
+
+      mapToggle.disabled = true;
+      mapToggle.textContent = "Loading 3D chunk map…";
+      try {
+        await new Promise((resolve, reject) => {
+          const script = document.createElement("script");
+          script.src = "https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js";
+          script.crossOrigin = "anonymous";
+          script.referrerPolicy = "no-referrer";
+          const timeout = setTimeout(() => {
+            script.remove();
+            reject(new Error("3D preview timed out"));
+          }, 8000);
+          script.onload = () => { clearTimeout(timeout); resolve(); };
+          script.onerror = () => { clearTimeout(timeout); reject(new Error("3D preview unavailable")); };
+          document.head.append(script);
+        });
+        initMap();
+      } catch {
+        renderer?.dispose();
+        renderer = null;
+        const fallback = textNode("p", "canvas-fallback", "3D preview unavailable. The pipeline and document tools still work.");
+        container.replaceChildren(fallback);
+        container.removeAttribute("aria-hidden");
+      } finally {
+        mapToggle.disabled = false;
+        mapToggle.textContent = "Hide 3D chunk map";
+      }
+    });
+    diagnostics.addEventListener("toggle", resizeMap);
+    document.addEventListener("visibilitychange", requestMapDraw);
+    reducedMotion.addEventListener("change", requestMapDraw);
 
     const chunkMeshes = Object.create(null);
     const MAX_MAP_NODES = 250;
@@ -322,12 +494,95 @@
     let isProcessing = false;
     let emptyIndex = null;
     const feedback = document.getElementById("feedback");
+    const pdfInput = document.getElementById("pdfFile");
+    const uploadForm = document.getElementById("uploadForm");
+    const queryInput = document.getElementById("queryInput");
+    const fileSelection = document.getElementById("fileSelection");
+    const promptButtons = document.querySelectorAll("[data-prompt]");
+    const libraryEmpty = document.getElementById("libraryEmpty");
+    const libraryList = document.getElementById("libraryList");
+    const libraryLabel = document.getElementById("libraryLabel");
+    const FILE_LIMIT = 20 * 1024 * 1024;
+    let pendingFile = null;
+
+    function setWorkflowStep(active) {
+      for (const id of ["index", "ask", "review"]) {
+        const step = document.getElementById(`step-${id}`);
+        if (id === active) step.setAttribute("aria-current", "step");
+        else step.removeAttribute("aria-current");
+      }
+    }
+
+    function renderLibrary(files, message = "No PDFs indexed yet.") {
+      const names = Array.isArray(files) ? files.filter(file => typeof file === "string") : [];
+      libraryLabel.textContent = names.length ? `Indexed documents (${names.length})` : "Indexed documents";
+      libraryList.replaceChildren();
+      for (const name of names) libraryList.append(textNode("li", "", name));
+      libraryList.hidden = !names.length;
+      libraryEmpty.hidden = !!names.length;
+      libraryEmpty.textContent = message;
+    }
+
+    function fileError(file) {
+      if (!file || !/\.pdf$/i.test(file.name)) return "Choose one PDF file.";
+      if (!file.size) return "That PDF is empty. Choose a different file.";
+      if (file.size > FILE_LIMIT) return "That PDF is larger than 20 MiB. Choose a smaller file.";
+      return "";
+    }
+
+    function selectFile(file) {
+      const error = file ? fileError(file) : "";
+      pendingFile = error ? null : file;
+      if (!pendingFile) pdfInput.value = "";
+      fileSelection.hidden = !file;
+      fileSelection.textContent = error || (file ? `${file.name} · ${new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(file.size / (1024 * 1024))} MiB · Ready to index` : "");
+      document.getElementById("uploadBtn").disabled = isProcessing || !pendingFile;
+      setWorkflowStep(pendingFile || emptyIndex !== false ? "index" : "ask");
+    }
+
+    pdfInput.addEventListener("change", () => selectFile(pdfInput.files[0] ?? null));
+    uploadForm.addEventListener("submit", event => { event.preventDefault(); uploadPDF(); });
+    uploadForm.addEventListener("dragover", event => {
+      if (!event.dataTransfer?.types.includes("Files")) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = isProcessing ? "none" : "copy";
+      uploadForm.classList.toggle("is-dragging", !isProcessing);
+    });
+    uploadForm.addEventListener("dragleave", event => {
+      if (!uploadForm.contains(event.relatedTarget)) uploadForm.classList.remove("is-dragging");
+    });
+    uploadForm.addEventListener("drop", event => {
+      if (!event.dataTransfer?.types.includes("Files")) return;
+      event.preventDefault();
+      uploadForm.classList.remove("is-dragging");
+      if (isProcessing) return;
+      pdfInput.value = "";
+      if (event.dataTransfer.files.length === 1) {
+        selectFile(event.dataTransfer.files[0]);
+      } else {
+        selectFile(null);
+        fileSelection.hidden = false;
+        fileSelection.textContent = "Drop one PDF at a time.";
+      }
+    });
+    for (const button of promptButtons) button.addEventListener("click", () => {
+      if (isProcessing || emptyIndex === true) return;
+      queryInput.value = button.dataset.prompt;
+      queryInput.focus();
+    });
+    queryInput.addEventListener("input", () => {
+      if (queryInput.value.trim()) setWorkflowStep("ask");
+    });
     function setBusy(busy, status = "") {
       isProcessing = busy;
       feedback.textContent = status;
-      for (const id of ["uploadBtn", "sendBtn", "resetBtn", "pdfFile", "queryInput"]) {
+      for (const id of ["resetBtn", "refreshBtn", "pdfFile"]) {
         document.getElementById(id).disabled = busy;
       }
+      queryInput.disabled = busy || emptyIndex === true;
+      document.getElementById("sendBtn").disabled = queryInput.disabled;
+      document.getElementById("uploadBtn").disabled = busy || !pendingFile;
+      for (const button of promptButtons) button.disabled = queryInput.disabled;
     }
 
     function textNode(tag, className, value) {
@@ -337,9 +592,29 @@
       return el;
     }
 
-    function addMessage(kind, value, meta, error = false) {
+    function addMessage(kind, value, meta, error = false, copyValue = "") {
       const chat = document.getElementById("chat-box");
       const item = textNode("div", `msg ${kind}${error ? " error" : ""}`, value);
+      if (copyValue) {
+        item.classList.add("answer");
+        const head = textNode("div", "answer-head", "");
+        const copy = textNode("button", "btn-ghost", "Copy answer");
+        copy.type = "button";
+        copy.addEventListener("click", async () => {
+          const status = document.getElementById("copyStatus");
+          try {
+            await navigator.clipboard.writeText(copyValue);
+            copy.textContent = "Copied";
+            status.textContent = "Answer copied.";
+            setTimeout(() => { copy.textContent = "Copy answer"; }, 1800);
+          } catch {
+            status.textContent = "Could not access the clipboard. Select and copy the answer text.";
+            feedback.textContent = status.textContent;
+          }
+        });
+        head.append(textNode("strong", "", "Answer"), copy);
+        item.prepend(head);
+      }
       if (meta) item.append(meta);
       chat.append(item);
       chat.scrollTop = chat.scrollHeight;
@@ -347,6 +622,7 @@
 
     function setIndexCount(count) {
       const badge = document.getElementById("statusBadge");
+      indexCount = count;
       emptyIndex = count === 0;
       badge.textContent = count === 0 ? "No chunks indexed" : `${count} ${count === 1 ? "chunk" : "chunks"} indexed`;
       badge.classList.toggle("ready", count > 0);
@@ -362,6 +638,7 @@
 
 
     function addChunkNode3D(chunkId, page) {
+      if (sampleNodes.size < MAX_MAP_NODES) sampleNodes.set(chunkId, page);
       if (!renderer || chunkMeshes[chunkId] || mapNodeCount >= MAX_MAP_NODES) return;
       const geo = new THREE.SphereGeometry(0.32, 16, 16);
       const mat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
@@ -372,9 +649,11 @@
       scene.add(mesh);
       chunkMeshes[chunkId] = mesh;
       document.getElementById("canvasLabel").textContent = `Chunk map · ${++mapNodeCount} plotted`;
+      requestMapDraw();
     }
 
     function visualizeQuery3D(topChunkIds) {
+      selectedChunks = topChunkIds;
       if (!renderer) return;
       clearQueryMap();
 
@@ -402,6 +681,7 @@
         scene.add(line);
         beamLines.push(line);
       });
+      requestMapDraw();
     }
 
     function disposeMesh(mesh) {
@@ -415,21 +695,6 @@
       beamLines = [];
       if (queryMesh) disposeMesh(queryMesh);
       queryMesh = null;
-    }
-
-    function renderLoop() {
-      requestAnimationFrame(renderLoop);
-      if (document.hidden) return;
-      if (!reducedMotion.matches) scene.rotation.y += isProcessing ? 0.012 : 0.002;
-      renderer.render(scene, camera);
-    }
-    if (renderer) {
-      renderLoop();
-      new ResizeObserver(() => {
-        camera.aspect = container.clientWidth / container.clientHeight;
-        camera.updateProjectionMatrix();
-        renderer.setSize(container.clientWidth, container.clientHeight);
-      }).observe(container);
     }
 
     function toggleModal(open) {
@@ -455,7 +720,11 @@
 
     async function checkedFetch(url, options) {
       const res = await fetch(url, options);
-      if (!res.ok) throw new Error(`Request failed (${res.status}). Check the backend and try again.`);
+      if (!res.ok) {
+        const payload = await res.json().catch(() => null);
+        const detail = typeof payload?.detail === "string" ? payload.detail.trim() : "";
+        throw new Error(detail || `Request failed (${res.status}). Check the backend and try again.`);
+      }
       return res;
     }
 
@@ -493,23 +762,37 @@
       try {
         const res = await checkedFetch("/status");
         const data = await res.json();
+        if (!Number.isInteger(data.total_chunks) || data.total_chunks < 0) throw new Error("Invalid index status");
+        for (let i = 0; i < Math.min(data.total_chunks, MAX_MAP_NODES); i++) {
+          if (!sampleNodes.has(i)) addChunkNode3D(i, 1);
+        }
         setIndexCount(data.total_chunks);
-        for (let i = 0; i < Math.min(data.total_chunks, MAX_MAP_NODES); i++) addChunkNode3D(i, 1);
-        setIndexCount(data.total_chunks);
+        renderLibrary(data.indexed_files);
+        setWorkflowStep(pendingFile || emptyIndex ? "index" : "ask");
+        if (typeof data.llm_model === "string" && data.llm_model) document.getElementById("modelLabel").textContent = data.llm_model;
+        const welcome = document.getElementById("welcomeMessage");
+        if (welcome && !emptyIndex) welcome.textContent = "The index is ready. Try an example below or ask your own question.";
         return true;
       } catch {
         emptyIndex = null;
         const badge = document.getElementById("statusBadge");
         badge.textContent = "Index status unavailable";
         badge.classList.remove("ready");
+        renderLibrary([], "Index status unavailable. Try refreshing.");
         return false;
       }
     }
-    setBusy(true, "Checking index…");
-    syncStatus().then(ok => setBusy(false, ok ? "" : "Could not check the index. Make sure the backend is running."));
+    async function refreshIndex() {
+      if (isProcessing) return;
+      setBusy(true, "Checking index…");
+      const ok = await syncStatus();
+      setBusy(false, ok ? "" : "Could not check the index. Make sure the backend is running.");
+    }
+    document.getElementById("refreshBtn").addEventListener("click", refreshIndex);
+    refreshIndex();
 
     async function resetSystem() {
-      if (isProcessing || !window.confirm("Clear the document index and this browser session’s conversation?")) return;
+      if (isProcessing || !window.confirm("Clear the document index for everyone using this server, and this browser session’s conversation?")) return;
       setBusy(true, "Resetting index…");
       let status = "Index cleared.";
       const fd = new FormData();
@@ -526,7 +809,13 @@
         document.getElementById("chat-box").replaceChildren();
         document.getElementById("pdfFile").value = "";
         document.getElementById("queryInput").value = "";
+        sampleNodes.clear();
+        selectedChunks = [];
+        selectFile(null);
         setIndexCount(0);
+        setWorkflowStep("index");
+        renderLibrary([]);
+        requestMapDraw();
         setActiveCard(null);
         document.querySelectorAll(".stage-ms").forEach(el => { el.textContent = "-- ms"; });
         const defaults = { ingest: "Waiting for document", embed: "1536-dim embeddings", bm25: "Exact term scoring", hybrid: "Dense + BM25 merge", rerank: "Top-3 precision filter", llm: "0 tokens used" };
@@ -542,14 +831,14 @@
 
     async function uploadPDF() {
       if (isProcessing) return;
-      const input = document.getElementById("pdfFile");
-      if (!input.files.length || !/\.pdf$/i.test(input.files[0].name)) {
-        feedback.textContent = "Choose a PDF file first.";
-        input.focus();
+      const selectedFile = pendingFile || pdfInput.files[0];
+      const error = fileError(selectedFile);
+      if (error) {
+        feedback.textContent = error;
+        pdfInput.focus();
         return;
       }
 
-      const selectedFile = input.files[0];
       const btn = document.getElementById("uploadBtn");
       btn.textContent = "Indexing…";
       setBusy(true, "Indexing PDF…");
@@ -584,6 +873,7 @@
             document.getElementById("info-bm25").innerText = `${ev.data.total_indexed_chunks} total chunks`;
             complete = true;
             setIndexCount(ev.data.total_indexed_chunks);
+            renderLibrary(ev.data.indexed_files);
             appendLog(ev.step, ev.data, "done");
             addMessage("bot", `Indexed ${selectedFile.name} · ${ev.data.total_indexed_chunks} ${ev.data.total_indexed_chunks === 1 ? "chunk" : "chunks"} total.`);
           } else if (ev.step === "ERROR") {
@@ -591,7 +881,8 @@
           }
         });
         if (!complete) throw new Error("Indexing ended before the server confirmed completion.");
-        input.value = "";
+        selectFile(null);
+        if (emptyIndex) status = "No searchable text was indexed. Try a PDF with selectable text.";
       } catch (error) {
         status = showError(error);
         await syncStatus();
@@ -617,6 +908,7 @@
       const btn = document.getElementById("sendBtn");
       btn.textContent = "Asking…";
       setBusy(true, "Searching indexed documents…");
+      setWorkflowStep("ask");
       addMessage("user", query);
       document.getElementById("logs").replaceChildren();
       let complete = false;
@@ -654,20 +946,26 @@
             document.getElementById("info-llm").innerText = `${ev.data.total_tokens ?? 0} total tokens`;
             appendLog(ev.step, ev.data, "done");
           } else if (ev.step === "FINAL_ANSWER") {
-            const meta = document.createElement("div");
-            meta.className = "msg-meta";
+            const meta = textNode("div", "msg-meta", "");
+            const citations = Array.isArray(ev.data.citations) ? ev.data.citations : [];
+            const refs = [...new Set(citations.map(citation => `${citation.source ?? "Document"} · page ${citation.page ?? "unknown"}`))];
+            if (refs.length) {
+              const details = document.createElement("details");
+              details.open = true;
+              details.append(textNode("summary", "", `Sources (${refs.length})`));
+              const list = textNode("ul", "sources", "");
+              for (const ref of refs) list.append(textNode("li", "source-ref", ref));
+              details.append(list);
+              meta.append(details);
+            } else {
+              meta.append(textNode("p", "", "No pages cited for this reply."));
+            }
             if (ev.data.latency_ms && ev.data.tokens) {
-              meta.append(textNode("p", "", `Latency: ${ev.data.latency_ms.total} ms · Tokens: ${ev.data.tokens.total}`));
+              meta.append(textNode("p", "", `Latency: ${ev.data.latency_ms.total} ms · Tokens: ${ev.data.tokens.total ?? "not reported"}`));
             }
-            if (ev.data.citations?.length) {
-              meta.append(textNode("strong", "", "Sources"));
-              const list = document.createElement("ul");
-              for (const citation of ev.data.citations) {
-                list.append(textNode("li", "", `${citation.source ?? "Document"} · page ${citation.page ?? "unknown"}`));
-              }
-              meta.append(list);
-            }
-            addMessage("bot", ev.data.answer, meta.childElementCount ? meta : null);
+            const copyValue = [ev.data.answer, refs.length ? `Sources:\n${refs.join("\n")}` : ""].filter(Boolean).join("\n\n");
+            addMessage("bot", ev.data.answer, meta, false, copyValue);
+            if (refs.length) setWorkflowStep("review");
             complete = true;
           } else if (ev.step === "ERROR") {
             throw new Error(ev.data.message || "Could not answer this question.");
