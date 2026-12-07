@@ -2,29 +2,31 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#080c17" />
   <title>Hybrid-Search Enterprise RAG — 3D Architecture Studio</title>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
   <style>
     * { box-sizing: border-box; }
     body {
-      margin: 0; padding: 20px; height: 100vh; overflow: hidden;
+      margin: 0; padding: clamp(14px, 3vw, 42px); min-height: 100vh;
       font-family: 'DM Sans', sans-serif;
-      background: #060913;
+      background: radial-gradient(ellipse at top, #152440, #080c17 55%);
       color: #f1f5f9;
-      display: flex; gap: 20px;
+      display: grid; grid-template-columns: minmax(0, .86fr) minmax(0, 1.14fr); gap: 24px; max-width: 1600px; margin-inline: auto;
     }
     h1, h2, h3, .stage-name { font-family: 'Plus Jakarta Sans', sans-serif; }
 
     /* Left Panel */
     .workspace {
-      width: 37%; background: #0d1323;
+      min-width: 0; background: #101829;
       border: 1px solid #1e293b; border-radius: 16px;
       padding: 20px; display: flex; flex-direction: column;
     }
-    .top-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
-    .top-bar h1 { font-size: 19px; font-weight: 800; margin: 0; color: #f8fafc; letter-spacing: -0.3px; }
-    .actions { display: flex; gap: 8px; align-items: center; }
+    .top-bar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 18px; }
+    .top-bar h1 { font-size: clamp(24px, 2.4vw, 37px); font-weight: 800; margin: 0; color: #f8fafc; letter-spacing: -0.3px; }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 
     .badge {
       font-size: 12px; font-weight: 500; padding: 4px 10px; border-radius: 20px;
@@ -34,25 +36,25 @@
 
     .btn-ghost {
       background: #1e293b; color: #cbd5e1; border: 1px solid #334155;
-      padding: 5px 10px; border-radius: 8px; font-size: 12px; cursor: pointer; font-weight: 500;
+      padding: 8px 12px; min-height: 40px; border-radius: 8px; font-size: 12px; cursor: pointer; font-weight: 500;
     }
     .btn-ghost:hover { background: #334155; color: #fff; }
 
     .upload-box {
       background: #11192e; border: 1px dashed #3b82f6;
-      border-radius: 12px; padding: 12px; display: flex; gap: 10px; align-items: center; margin-bottom: 14px;
+      border-radius: 12px; padding: 14px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 14px;
     }
-    input[type="file"] { color: #cbd5e1; font-size: 13px; flex: 1; }
+    input[type="file"] { color: #cbd5e1; font-size: 13px; flex: 1; min-width: 0; width: 100%; }
     .btn-primary {
       background: #2563eb; color: #fff; border: none;
-      padding: 9px 16px; border-radius: 9px; font-weight: 700; font-size: 13px; cursor: pointer;
+      padding: 9px 16px; min-height: 44px; border-radius: 9px; font-weight: 700; font-size: 13px; cursor: pointer;
       transition: background 0.2s;
     }
     .btn-primary:hover { background: #1d4ed8; }
     .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
 
     #chat-box {
-      flex: 1; overflow-y: auto; padding: 14px; border-radius: 12px;
+      flex: 1; min-height: 250px; max-height: 540px; overflow-y: auto; padding: 14px; border-radius: 12px;
       background: #080c17; border: 1px solid #1e293b;
       margin-bottom: 12px; display: flex; flex-direction: column; gap: 12px;
     }
@@ -69,29 +71,29 @@
     input[type="text"]:focus { border-color: #3b82f6; }
 
     /* Right Panel */
-    .telemetry-panel { width: 63%; display: flex; flex-direction: column; gap: 14px; }
+    .telemetry-panel { min-width: 0; display: flex; flex-direction: column; gap: 14px; }
 
-    .pipeline-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+    .pipeline-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
     .stage-card {
       background: #0d1323; border: 1px solid #1e293b; border-radius: 12px; padding: 13px 15px;
       transition: border-color 0.25s, transform 0.25s;
     }
     .stage-card.active { border-color: var(--accent); transform: translateY(-2px); background: #111a30; }
-    .stage-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+    .stage-top { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; }
     .stage-tag { font-size: 11px; font-weight: 700; color: var(--accent); text-transform: uppercase; }
-    .stage-ms { font-size: 11px; font-family: monospace; color: #64748b; }
+    .stage-ms { font-size: 11px; font-family: monospace; color: #a1aec4; }
     .stage-name { font-size: 15px; font-weight: 700; color: #f8fafc; margin-bottom: 4px; }
     .stage-info { font-size: 12px; color: #94a3b8; }
 
     /* Real 3D WebGL Canvas + Architecture View */
     .canvas-wrapper {
-      position: relative; height: 230px; background: #080c17;
+      position: relative; height: clamp(210px, 24vw, 320px); background: #080c17;
       border: 1px solid #1e293b; border-radius: 14px; overflow: hidden;
     }
     #three-canvas { width: 100%; height: 100%; display: block; }
     .canvas-overlay {
       position: absolute; top: 12px; left: 14px; right: 14px;
-      display: flex; justify-content: space-between; pointer-events: none;
+      display: flex; flex-wrap: wrap; gap: 6px; justify-content: space-between; pointer-events: none;
     }
     .overlay-pill {
       background: rgba(13, 19, 35, 0.85); border: 1px solid #334155;
@@ -100,7 +102,7 @@
 
     /* Live Logs */
     .logs-box {
-      flex: 1; background: #080c17; border: 1px solid #1e293b;
+      max-height: 260px; min-height: 110px; background: #080c17; border: 1px solid #1e293b;
       border-radius: 14px; padding: 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px;
     }
     .log-entry {
@@ -112,48 +114,78 @@
     .log-entry.done { border-left-color: #10b981; }
     .log-entry.err { border-left-color: #ef4444; }
     .log-title { font-weight: 700; color: #f8fafc; margin-bottom: 3px; }
-    .log-json { font-family: monospace; color: #94a3b8; white-space: pre-wrap; }
+    .log-json { font-family: monospace; color: #94a3b8; white-space: pre-wrap; overflow-wrap: anywhere; }
 
-    /* Architecture Modal */
+    .eyebrow { margin: 0 0 6px; color: #7dd3fc; font-size: 12px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
+    .intro { margin: 8px 0 0; color: #aebdd2; font-size: 14px; line-height: 1.5; }
+    .section-title { margin: 0; font-size: 18px; }
+    .upload-label { flex: 1 0 100%; font-size: 14px; font-weight: 700; }
+    input[type="file"]::file-selector-button { background: #26364d; color: #f1f5f9; border: 0; padding: 8px; border-radius: 6px; margin-right: 7px; cursor: pointer; }
+    input[type="text"] { min-width: 0; width: 100%; font-size: 16px; }
+    :focus-visible { outline: 2px solid #7dd3fc; outline-offset: 3px; }
+    .msg { overflow-wrap: anywhere; white-space: pre-wrap; }
+    .msg.error { border-color: #9f5362; color: #fecdd3; }
+    .msg-meta ul { margin: 5px 0; padding-left: 17px; }
+    button:disabled { opacity: .55; cursor: not-allowed; }
+    .feedback { min-height: 1.3em; margin: 7px 0 0; color: #aebdd2; font-size: 13px; }
+    .canvas-fallback { position: absolute; inset: 60px 14px 12px; display: grid; place-content: center; color: #aebdd2; text-align: center; }
     .modal {
-      display: none; position: fixed; inset: 0; background: rgba(0, 0, 0, 0.8);
-      align-items: center; justify-content: center; z-index: 50; padding: 24px;
+      background: #0d1323; color: #f1f5f9; border: 1px solid #334155; border-radius: 16px;
+      max-width: min(860px, calc(100vw - 28px)); width: 100%; max-height: 90dvh; overflow: auto; padding: 20px;
     }
-    .modal.open { display: flex; }
-    .modal-content {
-      background: #0d1323; border: 1px solid #334155; border-radius: 16px;
-      max-width: 860px; width: 100%; padding: 24px;
+    .modal::backdrop { background: rgb(0 0 0 / .75); }
+    .modal svg { display: block; min-width: 540px; }
+    .diagram { overflow-x: auto; }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+    @media (max-width: 980px) { body { grid-template-columns: minmax(0, 1fr); } }
+    @media (max-width: 520px) {
+      body { gap: 20px; }
+      .workspace { padding: 14px; }
+      .pipeline-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+      .stage-card { padding: 10px; }
+      .stage-name { font-size: 13px; }
+      .upload-box .btn-primary { flex: 1 0 100%; }
+      .msg { max-width: 98%; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition: none !important; }
+      .stage-card.active { transform: none; }
     }
   </style>
 </head>
 <body>
 
-  <div class="workspace">
+  <main class="workspace" aria-labelledby="studioTitle">
     <div class="top-bar">
-      <h1>Hybrid RAG Studio</h1>
+      <div><p class="eyebrow">Document workspace</p><h1 id="studioTitle">Hybrid RAG Studio</h1>
+        <p class="intro">Index a PDF, ask a question, and trace the answer back to its source.</p></div>
       <div class="actions">
-        <span id="statusBadge" class="badge">0 Chunks</span>
+        <span id="statusBadge" class="badge" role="status">Checking index…</span>
         <button class="btn-ghost" onclick="toggleModal(true)">Architecture</button>
-        <button class="btn-ghost" onclick="resetSystem()">Reset</button>
+        <button id="resetBtn" class="btn-ghost" onclick="resetSystem()">Reset index</button>
       </div>
     </div>
 
     <div class="upload-box">
-      <input type="file" id="pdfFile" accept=".pdf" />
+      <label class="upload-label" for="pdfFile">Add a document</label>
+      <input type="file" id="pdfFile" accept=".pdf,application/pdf" />
       <button id="uploadBtn" class="btn-primary" onclick="uploadPDF()">Index PDF</button>
     </div>
 
-    <div id="chat-box">
-      <div class="msg bot">Upload a PDF document and click <b>Index PDF</b>. Every chunk, embedding vector, retrieval score, and exact millisecond latency will appear live on the right.</div>
+    <div id="chat-box" role="log" aria-label="Conversation" tabindex="0">
+      <div class="msg bot">Select a PDF and choose <b>Index PDF</b>. Once it’s indexed, ask about the document. Sources appear beneath each answer when available.</div>
     </div>
 
-    <div class="input-row">
-      <input type="text" id="queryInput" placeholder="Ask a question about your indexed PDF..." onkeypress="if(event.key==='Enter') askQuery()" />
-      <button id="sendBtn" class="btn-primary" onclick="askQuery()">Send</button>
-    </div>
-  </div>
+    <form class="input-row" onsubmit="event.preventDefault(); askQuery()">
+      <label class="sr-only" for="queryInput">Question about your document</label>
+      <input type="text" id="queryInput" placeholder="Ask about your PDF…" required />
+      <button id="sendBtn" class="btn-primary" type="submit">Ask</button>
+    </form>
+    <p id="feedback" class="feedback" role="status"></p>
+  </main>
 
-  <div class="telemetry-panel">
+  <aside class="telemetry-panel" aria-labelledby="pipelineTitle">
+    <div><p class="eyebrow">Live diagnostics</p><h2 class="section-title" id="pipelineTitle">Retrieval pipeline</h2></div>
     <div class="pipeline-grid">
       <div class="stage-card" id="card-ingest" style="--accent:#38bdf8;">
         <div class="stage-top"><span class="stage-tag">01. Ingestion</span><span class="stage-ms" id="ms-ingest">-- ms</span></div>
@@ -194,23 +226,25 @@
 
     <div class="canvas-wrapper">
       <div class="canvas-overlay">
-        <span class="overlay-pill" id="canvasLabel">3D Vector Space: 0 Indexed Nodes</span>
-        <span class="overlay-pill" id="vectorWeightsPill">Weights: waiting for embedding</span>
+        <span class="overlay-pill" id="canvasLabel">Chunk map · 0 nodes</span>
+        <span class="overlay-pill" id="vectorWeightsPill">Awaiting embeddings</span>
       </div>
-      <div id="three-canvas"></div>
+      <div id="three-canvas" aria-hidden="true"></div>
     </div>
 
-    <div class="logs-box" id="logs"></div>
-  </div>
+    <h2 class="section-title" id="eventsTitle">Pipeline activity</h2>
+    <div class="logs-box" id="logs" role="region" aria-labelledby="eventsTitle" tabindex="0"><p class="intro">Events will appear here as you index or ask.</p></div>
+  </aside>
 
   <!-- Real SVG Architecture Diagram Modal -->
-  <div class="modal" id="archModal" onclick="if(event.target===this) toggleModal(false)">
+  <dialog class="modal" id="archModal" aria-labelledby="archTitle" onclick="if(event.target===this) toggleModal(false)">
     <div class="modal-content">
       <div class="top-bar">
-        <h2 style="margin:0; font-size:18px;">How This Hybrid RAG System Works</h2>
+        <h2 class="section-title" id="archTitle">How hybrid retrieval works</h2>
         <button class="btn-ghost" onclick="toggleModal(false)">Close</button>
       </div>
-      <svg viewBox="0 0 820 260" width="100%" style="background:#080c17; border-radius:12px; border:1px solid #1e293b; margin-top:10px;">
+      <p class="intro">PDF text is split into chunks for semantic and keyword search. The app merges both results, reranks them, and uses the best matches to answer with page references.</p>
+      <div class="diagram" role="region" aria-label="Scrollable architecture diagram" tabindex="0"><svg aria-hidden="true" viewBox="0 0 820 260" width="100%" style="background:#080c17; border-radius:12px; border:1px solid #1e293b; margin-top:10px;">
         <defs>
           <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
             <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
@@ -249,34 +283,86 @@
         <rect x="705" y="95" width="95" height="60" rx="8" fill="#111a30" stroke="#10b981" stroke-width="1.5"/>
         <text x="752" y="122" fill="#f8fafc" font-size="12" font-weight="700" text-anchor="middle">LLM Answer</text>
         <text x="752" y="140" fill="#94a3b8" font-size="10" text-anchor="middle">+ Page Citations</text>
-      </svg>
+      </svg></div>
     </div>
-  </div>
+  </dialog>
 
   <script>
     const sessionId = "session_" + Math.floor(Math.random() * 100000);
 
     // --- Real Three.js 3D Vector Space Visualization ---
     const container = document.getElementById("three-canvas");
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(55, container.clientWidth / container.clientHeight, 0.1, 1000);
-    camera.position.z = 18;
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    let scene, camera, renderer;
+    try {
+      if (typeof THREE === "undefined") throw new Error("Three.js unavailable");
+      scene = new THREE.Scene();
+      camera = new THREE.PerspectiveCamera(55, container.clientWidth / container.clientHeight, 0.1, 1000);
+      camera.position.z = 18;
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setSize(container.clientWidth, container.clientHeight);
+      container.appendChild(renderer.domElement);
+      const grid = new THREE.GridHelper(24, 24, 0x1e293b, 0x0f172a);
+      grid.position.y = -5;
+      scene.add(grid);
+    } catch {
+      renderer = null;
+      const fallback = document.createElement("p");
+      fallback.className = "canvas-fallback";
+      fallback.textContent = "3D preview unavailable. The pipeline and document tools still work.";
+      container.replaceWith(fallback);
+    }
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-    renderer.setSize(container.clientWidth, container.clientHeight);
-    container.appendChild(renderer.domElement);
-
-    const gridHelper = new THREE.GridHelper(24, 24, 0x1e293b, 0x0f172a);
-    gridHelper.position.y = -5;
-    scene.add(gridHelper);
-
-    const chunkMeshes = {};
+    const chunkMeshes = Object.create(null);
+    const MAX_MAP_NODES = 250;
+    let mapNodeCount = 0;
     let queryMesh = null;
     let beamLines = [];
     let isProcessing = false;
+    let emptyIndex = null;
+    const feedback = document.getElementById("feedback");
+    function setBusy(busy, status = "") {
+      isProcessing = busy;
+      feedback.textContent = status;
+      for (const id of ["uploadBtn", "sendBtn", "resetBtn", "pdfFile", "queryInput"]) {
+        document.getElementById(id).disabled = busy;
+      }
+    }
+
+    function textNode(tag, className, value) {
+      const el = document.createElement(tag);
+      el.className = className;
+      el.textContent = value;
+      return el;
+    }
+
+    function addMessage(kind, value, meta, error = false) {
+      const chat = document.getElementById("chat-box");
+      const item = textNode("div", `msg ${kind}${error ? " error" : ""}`, value);
+      if (meta) item.append(meta);
+      chat.append(item);
+      chat.scrollTop = chat.scrollHeight;
+    }
+
+    function setIndexCount(count) {
+      const badge = document.getElementById("statusBadge");
+      emptyIndex = count === 0;
+      badge.textContent = count === 0 ? "No chunks indexed" : `${count} ${count === 1 ? "chunk" : "chunks"} indexed`;
+      badge.classList.toggle("ready", count > 0);
+      document.getElementById("canvasLabel").textContent = `Chunk map · ${count} ${count === 1 ? "chunk" : "chunks"}${count > MAX_MAP_NODES && renderer ? ` (first ${MAX_MAP_NODES} plotted)` : ""}`;
+    }
+
+    function showError(error) {
+      const message = error instanceof Error ? error.message : String(error);
+      addMessage("bot", message, null, true);
+      appendLog("ERROR", { message }, "err");
+      return message;
+    }
+
 
     function addChunkNode3D(chunkId, page) {
-      if (chunkMeshes[chunkId]) return;
+      if (!renderer || chunkMeshes[chunkId] || mapNodeCount >= MAX_MAP_NODES) return;
       const geo = new THREE.SphereGeometry(0.32, 16, 16);
       const mat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
       const mesh = new THREE.Mesh(geo, mat);
@@ -285,13 +371,12 @@
       mesh.position.set(Math.cos(angle) * radius, ((page % 5) - 2) * 1.4, Math.sin(angle) * radius);
       scene.add(mesh);
       chunkMeshes[chunkId] = mesh;
-      document.getElementById("canvasLabel").innerText = `3D Vector Space: ${Object.keys(chunkMeshes).length} Indexed Nodes`;
+      document.getElementById("canvasLabel").textContent = `Chunk map · ${++mapNodeCount} plotted`;
     }
 
     function visualizeQuery3D(topChunkIds) {
-      beamLines.forEach(line => scene.remove(line));
-      beamLines = [];
-      if (queryMesh) scene.remove(queryMesh);
+      if (!renderer) return;
+      clearQueryMap();
 
       Object.values(chunkMeshes).forEach(m => {
         m.material.color.setHex(0x38bdf8);
@@ -319,26 +404,38 @@
       });
     }
 
+    function disposeMesh(mesh) {
+      scene.remove(mesh);
+      mesh.geometry.dispose();
+      mesh.material.dispose();
+    }
+
+    function clearQueryMap() {
+      beamLines.forEach(disposeMesh);
+      beamLines = [];
+      if (queryMesh) disposeMesh(queryMesh);
+      queryMesh = null;
+    }
+
     function renderLoop() {
       requestAnimationFrame(renderLoop);
-      if (isProcessing) {
-        scene.rotation.y += 0.012;
-      } else {
-        scene.rotation.y += 0.002;
-      }
+      if (document.hidden) return;
+      if (!reducedMotion.matches) scene.rotation.y += isProcessing ? 0.012 : 0.002;
       renderer.render(scene, camera);
     }
-    renderLoop();
+    if (renderer) {
+      renderLoop();
+      new ResizeObserver(() => {
+        camera.aspect = container.clientWidth / container.clientHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(container.clientWidth, container.clientHeight);
+      }).observe(container);
+    }
 
-    window.addEventListener("resize", () => {
-      camera.aspect = container.clientWidth / container.clientHeight;
-      camera.updateProjectionMatrix();
-      renderer.setSize(container.clientWidth, container.clientHeight);
-    });
-
-    // --- UI Helpers ---
     function toggleModal(open) {
-      document.getElementById("archModal").classList.toggle("open", open);
+      const dialog = document.getElementById("archModal");
+      if (open && !dialog.open) dialog.showModal();
+      else if (!open && dialog.open) dialog.close();
     }
 
     function setActiveCard(id) {
@@ -350,66 +447,121 @@
       const box = document.getElementById("logs");
       const el = document.createElement("div");
       el.className = `log-entry ${cls}`;
-      el.innerHTML = `<div class="log-title">${step}</div><div class="log-json">${JSON.stringify(data, null, 2)}</div>`;
+      el.append(textNode("div", "log-title", step), textNode("div", "log-json", JSON.stringify(data, null, 2)));
+      if (box.childElementCount >= 150) box.firstElementChild.remove();
       box.appendChild(el);
       box.scrollTop = box.scrollHeight;
     }
 
+    async function checkedFetch(url, options) {
+      const res = await fetch(url, options);
+      if (!res.ok) throw new Error(`Request failed (${res.status}). Check the backend and try again.`);
+      return res;
+    }
+
     async function readSSE(res, handler) {
+      if (!res.body || !res.headers.get("content-type")?.includes("text/event-stream")) {
+        throw new Error("The server did not return a pipeline stream.");
+      }
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buf = "";
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, { stream: true });
-        const events = buf.split("\n\n");
-        buf = events.pop();
-        for (const ev of events) {
-          if (ev.startsWith("data: ")) handler(JSON.parse(ev.slice(6)));
+      function dispatch(ev) {
+        const body = ev.split(/\r?\n/).filter(line => line.startsWith("data:"))
+          .map(line => line.slice(5).replace(/^ /, "")).join("\n");
+        if (body) handler(JSON.parse(body));
+      }
+      try {
+        while (true) {
+          const { value, done } = await reader.read();
+          buf += decoder.decode(value, { stream: !done });
+          const events = buf.split(/\r?\n\r?\n/);
+          buf = events.pop();
+          for (const ev of events) dispatch(ev);
+          if (done) {
+            dispatch(buf);
+            break;
+          }
         }
+      } finally {
+        await reader.cancel().catch(() => {});
+        reader.releaseLock();
       }
     }
 
     async function syncStatus() {
-      const res = await fetch("/status");
-      const data = await res.json();
-      const badge = document.getElementById("statusBadge");
-      badge.innerText = `${data.total_chunks} Chunks`;
-      if (data.total_chunks > 0) badge.classList.add("ready");
-      for (let i = 0; i < data.total_chunks; i++) addChunkNode3D(i, 1);
+      try {
+        const res = await checkedFetch("/status");
+        const data = await res.json();
+        setIndexCount(data.total_chunks);
+        for (let i = 0; i < Math.min(data.total_chunks, MAX_MAP_NODES); i++) addChunkNode3D(i, 1);
+        setIndexCount(data.total_chunks);
+        return true;
+      } catch {
+        emptyIndex = null;
+        const badge = document.getElementById("statusBadge");
+        badge.textContent = "Index status unavailable";
+        badge.classList.remove("ready");
+        return false;
+      }
     }
-    syncStatus();
+    setBusy(true, "Checking index…");
+    syncStatus().then(ok => setBusy(false, ok ? "" : "Could not check the index. Make sure the backend is running."));
 
     async function resetSystem() {
+      if (isProcessing || !window.confirm("Clear the document index and this browser session’s conversation?")) return;
+      setBusy(true, "Resetting index…");
+      let status = "Index cleared.";
       const fd = new FormData();
       fd.append("session_id", sessionId);
-      await fetch("/reset", { method: "POST", body: fd });
-      Object.values(chunkMeshes).forEach(m => scene.remove(m));
-      for (const k in chunkMeshes) delete chunkMeshes[k];
-      beamLines.forEach(l => scene.remove(l));
-      if (queryMesh) scene.remove(queryMesh);
-      document.getElementById("logs").innerHTML = "";
-      document.getElementById("statusBadge").innerText = "0 Chunks";
-      document.getElementById("statusBadge").classList.remove("ready");
-      document.getElementById("canvasLabel").innerText = "3D Vector Space: 0 Indexed Nodes";
+      try {
+        await checkedFetch("/reset", { method: "POST", body: fd });
+        if (renderer) {
+          clearQueryMap();
+          Object.values(chunkMeshes).forEach(disposeMesh);
+          for (const k in chunkMeshes) delete chunkMeshes[k];
+          mapNodeCount = 0;
+        }
+        document.getElementById("logs").replaceChildren();
+        document.getElementById("chat-box").replaceChildren();
+        document.getElementById("pdfFile").value = "";
+        document.getElementById("queryInput").value = "";
+        setIndexCount(0);
+        setActiveCard(null);
+        document.querySelectorAll(".stage-ms").forEach(el => { el.textContent = "-- ms"; });
+        const defaults = { ingest: "Waiting for document", embed: "1536-dim embeddings", bm25: "Exact term scoring", hybrid: "Dense + BM25 merge", rerank: "Top-3 precision filter", llm: "0 tokens used" };
+        for (const [stage, detail] of Object.entries(defaults)) document.getElementById(`info-${stage}`).textContent = detail;
+        document.getElementById("vectorWeightsPill").textContent = "Awaiting embeddings";
+        addMessage("bot", "Select and index a PDF to start again.");
+      } catch (error) {
+        status = showError(error);
+      } finally {
+        setBusy(false, status);
+      }
     }
 
     async function uploadPDF() {
+      if (isProcessing) return;
       const input = document.getElementById("pdfFile");
-      if (!input.files.length) return alert("Please choose a PDF file first.");
+      if (!input.files.length || !/\.pdf$/i.test(input.files[0].name)) {
+        feedback.textContent = "Choose a PDF file first.";
+        input.focus();
+        return;
+      }
 
+      const selectedFile = input.files[0];
       const btn = document.getElementById("uploadBtn");
-      btn.disabled = true;
-      btn.innerText = "Indexing...";
-      isProcessing = true;
-      document.getElementById("logs").innerHTML = "";
+      btn.textContent = "Indexing…";
+      setBusy(true, "Indexing PDF…");
+      document.getElementById("logs").replaceChildren();
+      let complete = false;
+      let status = "PDF indexed. Ask a question to continue.";
 
       const fd = new FormData();
-      fd.append("file", input.files[0]);
+      fd.append("file", selectedFile);
 
       try {
-        const res = await fetch("/stream/upload", { method: "POST", body: fd });
+        const res = await checkedFetch("/stream/upload", { method: "POST", body: fd });
         await readSSE(res, (ev) => {
           if (ev.step === "INGESTION_START") {
             setActiveCard("card-ingest");
@@ -430,44 +582,52 @@
             setActiveCard("card-bm25");
             document.getElementById("ms-bm25").innerText = `${ev.data.bm25_ms} ms`;
             document.getElementById("info-bm25").innerText = `${ev.data.total_indexed_chunks} total chunks`;
-            const badge = document.getElementById("statusBadge");
-            badge.innerText = `${ev.data.total_indexed_chunks} Chunks Ready`;
-            badge.classList.add("ready");
+            complete = true;
+            setIndexCount(ev.data.total_indexed_chunks);
             appendLog(ev.step, ev.data, "done");
-            const chat = document.getElementById("chat-box");
-            chat.innerHTML += `<div class="msg bot">Indexed <b>${ev.data.file}</b> in <b>${ev.data.total_pipeline_ms} ms</b> (${ev.data.total_indexed_chunks} total chunks).</div>`;
+            addMessage("bot", `Indexed ${selectedFile.name} · ${ev.data.total_indexed_chunks} ${ev.data.total_indexed_chunks === 1 ? "chunk" : "chunks"} total.`);
           } else if (ev.step === "ERROR") {
-            appendLog(ev.step, ev.data, "err");
+            throw new Error(ev.data.message || "Could not index this PDF.");
           }
         });
+        if (!complete) throw new Error("Indexing ended before the server confirmed completion.");
+        input.value = "";
+      } catch (error) {
+        status = showError(error);
+        await syncStatus();
       } finally {
-        isProcessing = false;
-        btn.disabled = false;
-        btn.innerText = "Index PDF";
+        btn.textContent = "Index PDF";
+        setBusy(false, status);
+        if (status.startsWith("PDF indexed.")) document.getElementById("queryInput").focus();
       }
     }
 
     async function askQuery() {
+      if (isProcessing) return;
       const input = document.getElementById("queryInput");
       const query = input.value.trim();
       if (!query) return;
+      if (emptyIndex) {
+        feedback.textContent = "Index a PDF before asking a question.";
+        document.getElementById("pdfFile").focus();
+        return;
+      }
+
       input.value = "";
-
       const btn = document.getElementById("sendBtn");
-      btn.disabled = true;
-      isProcessing = true;
-
-      const chat = document.getElementById("chat-box");
-      chat.innerHTML += `<div class="msg user">${query}</div>`;
-      chat.scrollTop = chat.scrollHeight;
-      document.getElementById("logs").innerHTML = "";
+      btn.textContent = "Asking…";
+      setBusy(true, "Searching indexed documents…");
+      addMessage("user", query);
+      document.getElementById("logs").replaceChildren();
+      let complete = false;
+      let status = "Answer received.";
 
       const fd = new FormData();
       fd.append("query", query);
       fd.append("session_id", sessionId);
 
       try {
-        const res = await fetch("/stream/ask", { method: "POST", body: fd });
+        const res = await checkedFetch("/stream/ask", { method: "POST", body: fd });
         await readSSE(res, (ev) => {
           if (ev.step === "MEMORY_CONTEXT" || ev.step === "QUERY_REWRITTEN") {
             appendLog(ev.step, ev.data);
@@ -494,18 +654,33 @@
             document.getElementById("info-llm").innerText = `${ev.data.total_tokens ?? 0} total tokens`;
             appendLog(ev.step, ev.data, "done");
           } else if (ev.step === "FINAL_ANSWER") {
-            const meta = ev.data.latency_ms
-              ? `<div class="msg-meta">Total Latency: ${ev.data.latency_ms.total} ms • Tokens: ${ev.data.tokens.total}</div>`
-              : "";
-            chat.innerHTML += `<div class="msg bot">${ev.data.answer}${meta}</div>`;
-            chat.scrollTop = chat.scrollHeight;
+            const meta = document.createElement("div");
+            meta.className = "msg-meta";
+            if (ev.data.latency_ms && ev.data.tokens) {
+              meta.append(textNode("p", "", `Latency: ${ev.data.latency_ms.total} ms · Tokens: ${ev.data.tokens.total}`));
+            }
+            if (ev.data.citations?.length) {
+              meta.append(textNode("strong", "", "Sources"));
+              const list = document.createElement("ul");
+              for (const citation of ev.data.citations) {
+                list.append(textNode("li", "", `${citation.source ?? "Document"} · page ${citation.page ?? "unknown"}`));
+              }
+              meta.append(list);
+            }
+            addMessage("bot", ev.data.answer, meta.childElementCount ? meta : null);
+            complete = true;
           } else if (ev.step === "ERROR") {
-            appendLog(ev.step, ev.data, "err");
+            throw new Error(ev.data.message || "Could not answer this question.");
           }
         });
+        if (!complete) throw new Error("The connection closed before an answer arrived.");
+      } catch (error) {
+        status = showError(error);
+        input.value = query;
       } finally {
-        isProcessing = false;
-        btn.disabled = false;
+        btn.textContent = "Ask";
+        setBusy(false, status);
+        input.focus();
       }
     }
   </script>
