@@ -182,7 +182,19 @@
     .upload-box.is-dragging { background: #23493e; border-color: #d1fae5; }
     .upload-box .intro { flex: 1 0 100%; margin: -3px 0 0; }
     .upload-label { letter-spacing: -.015em; font-size: 17px; }
-    .file-selection { min-height: 1em; flex-basis: 100%; color: #b6cbd4; font-size: 12px; overflow-wrap: anywhere; }
+    .file-selection { white-space: pre-line; min-height: 1em; flex-basis: 100%; color: #b6cbd4; font-size: 12px; overflow-wrap: anywhere; }
+    .file-queue { flex: 1 0 100%; display: grid; gap: 6px; padding: 0; margin: 0; list-style: none; }
+    .queue-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; padding: 8px; border-radius: 8px; background: #182e29; border: 1px solid #36594d; }
+    .queue-item > div { min-width: 0; }
+    .queue-item strong, .queue-item p { overflow-wrap: anywhere; }
+    .queue-item strong { color: #e1f4ec; font-size: 13px; }
+    .queue-item p { margin: 4px 0 0; color: #bdd4cd; font-size: 12px; }
+    .queue-item[data-state="error"] { background: #2e2227; border-color: #8b525e; }
+    .queue-item[data-state="error"] p { color: #f8c6ce; }
+    .queue-item[data-state="done"] p { color: #a6e8cc; }
+    .queue-actions { flex: 0 0 auto; display: flex; gap: 4px; }
+    .queue-actions button { min-height: 36px; padding-inline: 8px; }
+    .answer-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
     .library { border: 1px solid var(--line); border-radius: 10px; background: #121f28; }
     .library summary, .diagnostics > summary { padding: 10px 12px; color: #d8e8ed; cursor: pointer; font-weight: 700; font-size: 13px; }
     .library ul { margin: 0 12px 12px; padding-left: 20px; color: #c2d2dc; font-size: 13px; overflow-wrap: anywhere; max-height: 130px; overflow-y: auto; }
@@ -246,11 +258,13 @@
     </ol>
 
     <form class="upload-box" id="uploadForm">
-      <label class="upload-label" for="pdfFile">Add a PDF</label>
-      <p class="intro" id="dropHint">Drop or browse for one PDF (up to 20 MiB). Upload starts only when you select Index PDF.</p>
-      <input type="file" id="pdfFile" accept=".pdf,application/pdf" aria-describedby="dropHint" />
-      <button id="uploadBtn" class="btn-primary" type="submit" disabled>Index PDF</button>
+      <label class="upload-label" for="pdfFile">Add PDFs</label>
+      <p class="intro" id="dropHint">Drop or browse for up to 10 PDFs (20 MiB each). Review your queue before starting; files upload one at a time.</p>
+      <input type="file" id="pdfFile" accept=".pdf,application/pdf" multiple aria-describedby="dropHint" />
+      <button id="uploadBtn" class="btn-primary" type="submit" disabled>Index queue</button>
+      <button id="pauseQueueBtn" class="btn-ghost" type="button" hidden>Pause after this file</button>
       <div id="fileSelection" class="file-selection" aria-live="polite" hidden></div>
+      <ul id="fileQueue" class="file-queue" aria-label="PDF upload queue" hidden></ul>
     </form>
 
     <details class="library" id="documentLibrary">
@@ -263,7 +277,7 @@
 
     <h2 class="section-title ask-heading" id="questionTitle">Ask your documents</h2>
     <div id="chat-box" role="log" aria-labelledby="questionTitle" tabindex="0">
-      <div class="msg bot" id="welcomeMessage">Select a PDF and choose Index PDF. Once it’s indexed, ask about the document. Sources appear beneath each answer when available.</div>
+      <div class="msg bot" id="welcomeMessage">Add PDFs and choose Index queue. Once a PDF is indexed, ask about it. Sources appear beneath each answer when available.</div>
     </div>
     <div class="prompt-bar" role="group" aria-label="Example questions">
       <span>Try</span>
@@ -503,7 +517,14 @@
     const libraryList = document.getElementById("libraryList");
     const libraryLabel = document.getElementById("libraryLabel");
     const FILE_LIMIT = 20 * 1024 * 1024;
-    let pendingFile = null;
+    const MAX_QUEUE_FILES = 10;
+    const fileQueue = document.getElementById("fileQueue");
+    const uploadButton = document.getElementById("uploadBtn");
+    const pauseButton = document.getElementById("pauseQueueBtn");
+    const queueItems = [];
+    let libraryNames = new Set();
+    let pauseRequested = false;
+    const queued = () => queueItems.filter(item => item.state === "queued");
 
     function setWorkflowStep(active) {
       for (const id of ["index", "ask", "review"]) {
@@ -515,6 +536,7 @@
 
     function renderLibrary(files, message = "No PDFs indexed yet.") {
       const names = Array.isArray(files) ? files.filter(file => typeof file === "string") : [];
+      libraryNames = new Set(names);
       libraryLabel.textContent = names.length ? `Indexed documents (${names.length})` : "Indexed documents";
       libraryList.replaceChildren();
       for (const name of names) libraryList.append(textNode("li", "", name));
@@ -530,18 +552,112 @@
       return "";
     }
 
-    function selectFile(file) {
-      const error = file ? fileError(file) : "";
-      pendingFile = error ? null : file;
-      if (!pendingFile) pdfInput.value = "";
-      fileSelection.hidden = !file;
-      fileSelection.textContent = error || (file ? `${file.name} · ${new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(file.size / (1024 * 1024))} MiB · Ready to index` : "");
-      document.getElementById("uploadBtn").disabled = isProcessing || !pendingFile;
-      setWorkflowStep(pendingFile || emptyIndex !== false ? "index" : "ask");
+    function queueNotice(message = "") {
+      fileSelection.hidden = !message;
+      fileSelection.textContent = message;
     }
 
-    pdfInput.addEventListener("change", () => selectFile(pdfInput.files[0] ?? null));
+    function moveQueueFocus(index) {
+      const row = fileQueue.children[Math.min(index, fileQueue.childElementCount - 1)];
+      (row?.querySelector("button:not([disabled])") || (!uploadButton.disabled ? uploadButton : pdfInput)).focus();
+    }
+
+    function renderQueue() {
+      fileQueue.replaceChildren();
+      fileQueue.hidden = !queueItems.length;
+      const size = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
+      for (const [index, item] of queueItems.entries()) {
+        const row = textNode("li", "queue-item", "");
+        row.dataset.state = item.state;
+        const details = document.createElement("div");
+        const description = {
+          queued: `Ready · ${size.format(item.file?.size / (1024 * 1024))} MiB`,
+          uploading: item.progress || "Uploading…",
+          error: item.error,
+          done: "Indexed"
+        }[item.state];
+        details.append(textNode("strong", "", item.name), textNode("p", "", description));
+        row.append(details);
+
+        if (item.state !== "uploading") {
+          const actions = textNode("div", "queue-actions", "");
+          const addButton = (label, onClick) => {
+            const button = textNode("button", "btn-ghost", label);
+            button.type = "button";
+            button.disabled = isProcessing;
+            button.setAttribute("aria-label", `${label} ${item.name}`);
+            button.addEventListener("click", onClick);
+            actions.append(button);
+          };
+          if (item.state === "error") addButton("Retry", () => {
+            if (isProcessing) return;
+            if (libraryNames.has(item.name)) {
+              queueNotice(`${item.name} is already listed in the index. Remove it from the queue before adding a replacement.`);
+              return;
+            }
+            item.state = "queued";
+            item.error = "";
+            renderQueue();
+            setWorkflowStep("index");
+            queueNotice("File moved back into the queue. Select Index queue to retry.");
+            uploadButton.focus();
+          });
+          const action = item.state === "done" ? "Dismiss" : "Remove";
+          addButton(action, () => {
+            if (isProcessing) return;
+            queueItems.splice(index, 1);
+            renderQueue();
+            if (!queued().length && emptyIndex === false) setWorkflowStep("ask");
+            queueNotice(`${item.name} removed from the queue${item.state === "done" ? "; it remains indexed" : ""}.`);
+            moveQueueFocus(index);
+          });
+          row.append(actions);
+        }
+
+        fileQueue.append(row);
+      }
+      const remaining = queued().length;
+      uploadButton.disabled = isProcessing || remaining === 0;
+      if (!isProcessing) uploadButton.textContent = remaining ? `Index queue (${remaining})` : "Index queue";
+    }
+
+    function stageFiles(files) {
+      if (isProcessing) return;
+      for (let i = queueItems.length - 1; i >= 0; i--) {
+        if (queueItems[i].state === "done") queueItems.splice(i, 1);
+      }
+      const rejected = [];
+      let added = 0;
+      for (const file of files) {
+        const name = file.name.trim();
+        const existing = queueItems.some(item => item.name === name);
+        const error = fileError(file) || (existing ? "already in the queue" : libraryNames.has(name) ? "already indexed" : "");
+        if (error) rejected.push(`${name}: ${error}`);
+        else if (queueItems.length >= MAX_QUEUE_FILES) {
+          rejected.push("Queue limit reached. Process or remove files first.");
+          break;
+        } else {
+          queueItems.push({file, name, state: "queued"});
+          added++;
+        }
+        if (rejected.length >= MAX_QUEUE_FILES) {
+          rejected.push("Only the first 10 issues are shown.");
+          break;
+        }
+      }
+      pdfInput.value = "";
+      renderQueue();
+      if (added) setWorkflowStep("index");
+      queueNotice([added ? `Added ${added} ${added === 1 ? "PDF" : "PDFs"} to the queue.` : "", ...rejected].filter(Boolean).join("\n"));
+    }
+
+    pdfInput.addEventListener("change", () => stageFiles(Array.from(pdfInput.files)));
     uploadForm.addEventListener("submit", event => { event.preventDefault(); uploadPDF(); });
+    pauseButton.addEventListener("click", () => {
+      pauseRequested = true;
+      pauseButton.disabled = true;
+      feedback.textContent = "Pausing once the current PDF finishes.";
+    });
     uploadForm.addEventListener("dragover", event => {
       if (!event.dataTransfer?.types.includes("Files")) return;
       event.preventDefault();
@@ -555,15 +671,7 @@
       if (!event.dataTransfer?.types.includes("Files")) return;
       event.preventDefault();
       uploadForm.classList.remove("is-dragging");
-      if (isProcessing) return;
-      pdfInput.value = "";
-      if (event.dataTransfer.files.length === 1) {
-        selectFile(event.dataTransfer.files[0]);
-      } else {
-        selectFile(null);
-        fileSelection.hidden = false;
-        fileSelection.textContent = "Drop one PDF at a time.";
-      }
+      stageFiles(Array.from(event.dataTransfer.files));
     });
     for (const button of promptButtons) button.addEventListener("click", () => {
       if (isProcessing || emptyIndex === true) return;
@@ -581,7 +689,7 @@
       }
       queryInput.disabled = busy || emptyIndex === true;
       document.getElementById("sendBtn").disabled = queryInput.disabled;
-      document.getElementById("uploadBtn").disabled = busy || !pendingFile;
+      renderQueue();
       for (const button of promptButtons) button.disabled = queryInput.disabled;
     }
 
@@ -723,7 +831,9 @@
       if (!res.ok) {
         const payload = await res.json().catch(() => null);
         const detail = typeof payload?.detail === "string" ? payload.detail.trim() : "";
-        throw new Error(detail || `Request failed (${res.status}). Check the backend and try again.`);
+        const error = new Error(detail || `Request failed (${res.status}). Check the backend and try again.`);
+        error.status = res.status;
+        throw error;
       }
       return res;
     }
@@ -768,7 +878,7 @@
         }
         setIndexCount(data.total_chunks);
         renderLibrary(data.indexed_files);
-        setWorkflowStep(pendingFile || emptyIndex ? "index" : "ask");
+        setWorkflowStep(queued().length || emptyIndex ? "index" : "ask");
         if (typeof data.llm_model === "string" && data.llm_model) document.getElementById("modelLabel").textContent = data.llm_model;
         const welcome = document.getElementById("welcomeMessage");
         if (welcome && !emptyIndex) welcome.textContent = "The index is ready. Try an example below or ask your own question.";
@@ -778,7 +888,9 @@
         const badge = document.getElementById("statusBadge");
         badge.textContent = "Index status unavailable";
         badge.classList.remove("ready");
+        const knownNames = libraryNames;
         renderLibrary([], "Index status unavailable. Try refreshing.");
+        libraryNames = knownNames;
         return false;
       }
     }
@@ -792,7 +904,7 @@
     refreshIndex();
 
     async function resetSystem() {
-      if (isProcessing || !window.confirm("Clear the document index for everyone using this server, and this browser session’s conversation?")) return;
+      if (isProcessing || !window.confirm("Clear the shared document index, this browser’s conversation, and its pending upload queue?")) return;
       setBusy(true, "Resetting index…");
       let status = "Index cleared.";
       const fd = new FormData();
@@ -811,7 +923,9 @@
         document.getElementById("queryInput").value = "";
         sampleNodes.clear();
         selectedChunks = [];
-        selectFile(null);
+        queueItems.splice(0);
+        queueNotice();
+        renderQueue();
         setIndexCount(0);
         setWorkflowStep("index");
         renderLibrary([]);
@@ -829,30 +943,17 @@
       }
     }
 
-    async function uploadPDF() {
-      if (isProcessing) return;
-      const selectedFile = pendingFile || pdfInput.files[0];
-      const error = fileError(selectedFile);
-      if (error) {
-        feedback.textContent = error;
-        pdfInput.focus();
-        return;
-      }
-
-      const btn = document.getElementById("uploadBtn");
-      btn.textContent = "Indexing…";
-      setBusy(true, "Indexing PDF…");
-      document.getElementById("logs").replaceChildren();
-      let complete = false;
-      let status = "PDF indexed. Ask a question to continue.";
-
+    async function indexFile(item) {
       const fd = new FormData();
-      fd.append("file", selectedFile);
-
-      try {
-        const res = await checkedFetch("/stream/upload", { method: "POST", body: fd });
-        await readSSE(res, (ev) => {
+      fd.append("file", item.file);
+      let complete = false;
+      let terminal = false;
+      let failure;
+      const res = await checkedFetch("/stream/upload", { method: "POST", body: fd });
+      await readSSE(res, ev => {
           if (ev.step === "INGESTION_START") {
+            item.progress = `Reading ${ev.data.total_pages} pages…`;
+            renderQueue();
             setActiveCard("card-ingest");
             document.getElementById("info-ingest").innerText = `${ev.data.file} (${ev.data.total_pages} pages)`;
             appendLog(ev.step, ev.data);
@@ -861,6 +962,8 @@
             document.getElementById("info-ingest").innerText = `Chunk #${ev.data.chunk_id} (${ev.data.tokens} tokens)`;
             appendLog(ev.step, ev.data);
           } else if (ev.step === "EMBEDDING_DONE") {
+            item.progress = "Building keyword index…";
+            renderQueue();
             setActiveCard("card-embed");
             document.getElementById("ms-ingest").innerText = `${ev.data.chunking_ms} ms`;
             document.getElementById("ms-embed").innerText = `${ev.data.duration_ms} ms`;
@@ -875,21 +978,91 @@
             setIndexCount(ev.data.total_indexed_chunks);
             renderLibrary(ev.data.indexed_files);
             appendLog(ev.step, ev.data, "done");
-            addMessage("bot", `Indexed ${selectedFile.name} · ${ev.data.total_indexed_chunks} ${ev.data.total_indexed_chunks === 1 ? "chunk" : "chunks"} total.`);
+
           } else if (ev.step === "ERROR") {
-            throw new Error(ev.data.message || "Could not index this PDF.");
+            failure = new Error(ev.data.message || "Could not index this PDF.");
+            failure.status = ev.data.status;
+            appendLog(ev.step, ev.data, "err");
+          } else if (ev.step === "DONE") {
+            terminal = true;
           }
-        });
-        if (!complete) throw new Error("Indexing ended before the server confirmed completion.");
-        selectFile(null);
-        if (emptyIndex) status = "No searchable text was indexed. Try a PDF with selectable text.";
-      } catch (error) {
-        status = showError(error);
-        await syncStatus();
+      });
+      if (failure) {
+        failure.confirmed = terminal;
+        throw failure;
+      }
+      if (!complete) throw new Error("Indexing ended without confirmation. Refresh the library before retrying.");
+      return terminal;
+    }
+
+    async function uploadPDF() {
+      if (isProcessing) return;
+      const batch = queued();
+      if (!batch.length) return;
+
+      pauseRequested = false;
+      setWorkflowStep("index");
+      setBusy(true, "Starting upload queue…");
+      uploadButton.textContent = "Indexing…";
+      pauseButton.disabled = false;
+      queueNotice();
+      document.getElementById("logs").replaceChildren();
+      let successes = 0;
+      let failures = 0;
+      let caution = "";
+
+      try {
+        for (const [index, item] of batch.entries()) {
+          if (pauseRequested) break;
+          pauseButton.hidden = index === batch.length - 1;
+          if (libraryNames.has(item.name)) {
+            failures++;
+            item.state = "error";
+            item.error = "A PDF with this filename is already indexed.";
+            renderQueue();
+            continue;
+          }
+          item.state = "uploading";
+          item.progress = "Uploading PDF…";
+          feedback.textContent = `Indexing PDF ${index + 1} of ${batch.length}: ${item.name}`;
+          renderQueue();
+          try {
+            const terminal = await indexFile(item);
+            successes++;
+            item.state = "done";
+            item.file = null;
+            if (!terminal) {
+              caution = "The PDF was indexed, but its connection ended unexpectedly. Refresh the index before continuing.";
+              break;
+            }
+          } catch (error) {
+            failures++;
+            item.state = "error";
+            item.error = error.message || "Could not index this PDF.";
+            if (!error.status) {
+              caution = "The last upload did not return a reliable result. Refresh the index before trying again.";
+              await syncStatus();
+              break;
+            }
+            if ([401, 403, 409, 429, 503].includes(error.status) || (error.status >= 500 && !error.confirmed)) {
+              caution = "The server could not accept more uploads. Resolve the file error before resuming.";
+              break;
+            }
+          } finally {
+            renderQueue();
+          }
+        }
       } finally {
-        btn.textContent = "Index PDF";
+        const remaining = queued().length;
+        const tally = `${successes} indexed · ${failures} failed · ${remaining} still queued.`;
+        const status = [tally, caution || (pauseRequested && remaining ? "Queue paused." : "")].filter(Boolean).join(" ");
+        pauseButton.hidden = true;
+        setWorkflowStep(remaining || emptyIndex !== false ? "index" : "ask");
+        if (successes) addMessage("bot", `Indexed ${successes} ${successes === 1 ? "PDF" : "PDFs"}. Open Indexed documents to check the files.`);
         setBusy(false, status);
-        if (status.startsWith("PDF indexed.")) document.getElementById("queryInput").focus();
+        if (successes && !remaining && !failures) queryInput.focus();
+        else if (remaining) uploadButton.focus();
+        else moveQueueFocus(0);
       }
     }
 
