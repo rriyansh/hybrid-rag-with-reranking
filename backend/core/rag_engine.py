@@ -224,7 +224,8 @@ class HybridRAGEngine:
         })
 
         context_text = "\n\n".join(
-            [f"} | Page {c['page']}]: {c['text']}" for c in top_chunks]
+            f"[{chunk['source']} | Page {chunk['page']}]: {chunk['text']}"
+            for chunk in top_chunks
         )
         system_prompt = (
             "You are an enterprise RAG assistant. Answer strictly using the provided context. "

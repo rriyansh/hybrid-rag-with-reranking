@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.py[cod]
+.env
+.env.*
+!.env.example
+backend/temp_uploads/
+backend/chat_memory.json
+.DS_Store
