@@ -79,6 +79,7 @@ class WorkspaceAPITest(TestCase):
         writer.add_blank_page(width=100, height=100)
         writer.write(blank)
         engine = HybridRAGEngine.__new__(HybridRAGEngine)
+        engine.indexed_files = []
         with self.assertRaisesRegex(PDFIndexError, "No extractable text"):
             engine.ingest_pdf(str(blank))
 
