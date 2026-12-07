@@ -1,32 +1,44 @@
 import os
 import time
+from typing import Callable, Dict, List, Optional
 import tiktoken
-from typing import List, Dict, Callable, Optional
-from pypdf import PdfReader
-from qdrant_client import QdrantClient
-from qdrant_client.models import Distance, VectorParams, PointStruct
-from rank_bm25 import BM25Okapi
 from flashrank import Ranker, RerankRequest
 from openai import OpenAI
+from pypdf import PdfReader
+from qdrant_client import QdrantClient
+from qdrant_client.models import Distance, PointStruct, VectorParams
+from rank_bm25 import BM25Okapi
+
 
 class HybridRAGEngine:
     def __init__(self, api_key: str):
         self.llm = OpenAI(api_key=api_key)
         self.embedding_model = "text-embedding-3-small"
+        self.llm_model = "gpt-4o-mini"
         self.reranker = Ranker(model_name="ms-marco-MiniLM-L-12-v2")
         self.qdrant = QdrantClient(":memory:")
         self.collection_name = "enterprise_docs"
-        self.qdrant.create_collection(
-            collection_name=self.collection_name,
-            vectors_config=VectorParams(size=1536, distance=Distance.COSINE),
-        )
+        self._init_collection()
         self.chunks_store: List[Dict] = []
+        self.indexed_files: List[str] = []
         self.bm25 = None
         self.tokenizer = tiktoken.get_encoding("cl100k_base")
 
+    def _init_collection(self):
+        self.qdrant.recreate_collection(
+            collection_name=self.collection_name,
+            vectors_config=VectorParams(size=1536, distance=Distance.COSINE),
+        )
+
+    def reset_index(self):
+        self._init_collection()
+        self.chunks_store = []
+        self.indexed_files = []
+        self.bm25 = None
+
     def _emit(self, callback: Optional[Callable], step: str, data: dict):
         if callback:
-            callback({"step": step, "timestamp": round(time.time(), 2), "data": data})
+            callback({"step": step, "timestamp": round(time.time(), 3), "data": data})
 
     def count_tokens(self, text: str) -> int:
         return len(self.tokenizer.encode(text))
@@ -34,25 +46,27 @@ class HybridRAGEngine:
     def _get_embeddings(self, texts: List[str]) -> List[List[float]]:
         response = self.llm.embeddings.create(
             input=texts,
-            model=self.embedding_model
+            model=self.embedding_model,
         )
         return [item.embedding for item in response.data]
 
     def ingest_pdf(self, file_path: str, callback: Optional[Callable] = None):
+        total_start = time.perf_counter()
         reader = PdfReader(file_path)
         filename = os.path.basename(file_path)
         new_chunks = []
 
+        t0 = time.perf_counter()
         self._emit(callback, "INGESTION_START", {
             "file": filename,
-            "total_pages": len(reader.pages)
+            "total_pages": len(reader.pages),
         })
 
         for page_num, page in enumerate(reader.pages, start=1):
             text = page.extract_text() or ""
             words = text.split()
-            chunk_size = 150
-            overlap = 30
+            chunk_size = 160
+            overlap = 35
 
             for i in range(0, len(words), chunk_size - overlap):
                 chunk_text = " ".join(words[i:i + chunk_size])
@@ -63,132 +77,177 @@ class HybridRAGEngine:
                     "text": chunk_text,
                     "page": page_num,
                     "source": filename,
-                    "tokens": self.count_tokens(chunk_text)
+                    "tokens": self.count_tokens(chunk_text),
                 }
                 new_chunks.append(chunk_data)
                 self._emit(callback, "CHUNKING", {
                     "chunk_id": chunk_data["id"],
                     "page": page_num,
                     "tokens": chunk_data["tokens"],
-                    "preview": chunk_text[:75] + "..."
+                    "preview": chunk_text[:85] + "...",
                 })
 
+        chunk_ms = round((time.perf_counter() - t0) * 1000, 1)
+
         if not new_chunks:
-            self._emit(callback, "ERROR", {"message": "PDF se text extract nahi ho paya (scanned image PDF ho sakti hai)."})
+            self._emit(callback, "ERROR", {"message": "No extractable text found in PDF."})
             return
 
+        t1 = time.perf_counter()
         vectors = self._get_embeddings([c["text"] for c in new_chunks])
         points = [
             PointStruct(id=c["id"], vector=vec, payload=c)
             for c, vec in zip(new_chunks, vectors)
         ]
         self.qdrant.upsert(collection_name=self.collection_name, points=points)
+        embed_ms = round((time.perf_counter() - t1) * 1000, 1)
+
         self._emit(callback, "EMBEDDING_DONE", {
             "chunks_embedded": len(new_chunks),
             "model": self.embedding_model,
             "vector_dim": 1536,
-            "sample_vector": [round(x, 4) for x in vectors[0][:6]]
+            "duration_ms": embed_ms,
+            "chunking_ms": chunk_ms,
+            "sample_vector": [round(x, 4) for x in vectors[0][:12]],
         })
 
+        t2 = time.perf_counter()
         self.chunks_store.extend(new_chunks)
+        if filename not in self.indexed_files:
+            self.indexed_files.append(filename)
         tokenized_corpus = [c["text"].lower().split() for c in self.chunks_store]
         self.bm25 = BM25Okapi(tokenized_corpus)
+        bm25_ms = round((time.perf_counter() - t2) * 1000, 1)
+        total_ms = round((time.perf_counter() - total_start) * 1000, 1)
+
         self._emit(callback, "INDEXING_COMPLETE", {
             "total_indexed_chunks": len(self.chunks_store),
-            "file": filename
+            "indexed_files": self.indexed_files,
+            "bm25_ms": bm25_ms,
+            "total_pipeline_ms": total_ms,
         })
 
     def query(self, user_query: str, chat_history: str = "", callback: Optional[Callable] = None) -> Dict:
+        pipeline_start = time.perf_counter()
+
         greetings = {"hi", "hello", "hey", "hii", "helo", "namaste"}
         if user_query.strip().lower().rstrip("!?.") in greetings:
-            msg = "Hello! Main Hybrid-Search RAG Assistant hoon. Pehle left side se apni PDF file upload karke index karein, phir uske baare mein koi bhi sawaal poochein."
+            msg = "Hello! Upload and index a PDF document on the left to start querying."
             if self.chunks_store:
-                msg = f"Hello! Aapki PDF ({len(self.chunks_store)} chunks) indexed aur ready hai. Document se जुड़ा apna sawaal poochein!"
-            self._emit(callback, "COMPLETED", {"mode": "greeting", "total_tokens": 0})
+                msg = f"Hello! {len(self.chunks_store)} chunks across {len(self.indexed_files)} file(s) are indexed and ready. Ask your question."
+            self._emit(callback, "COMPLETED", {"mode": "greeting", "total_tokens": 0, "total_ms": 0})
             return {"answer": msg, "citations": [], "tokens": {"prompt": 0, "completion": 0, "total": 0}}
 
         if not self.chunks_store:
-            self._emit(callback, "ERROR", {"message": "Abhi tak koi PDF index nahi hui hai."})
+            self._emit(callback, "ERROR", {"message": "No documents indexed yet."})
             return {
-                "answer": "Abhi tak koi document upload/index nahi hua hai. Pehle PDF select karke 'Index PDF' button dabayein.",
-                "citations": []
+                "answer": "No documents are indexed yet. Upload a PDF and click 'Index PDF' first.",
+                "citations": [],
             }
 
         standalone_query = user_query
         if chat_history:
+            t_mem = time.perf_counter()
             self._emit(callback, "MEMORY_CONTEXT", {"history_used": True})
             rewrite_resp = self.llm.chat.completions.create(
-                model="gpt-4o-mini",
+                model=self.llm_model,
                 messages=[
-                    {"role": "system", "content": "Rewrite the user query to be standalone using chat history. Return only the rewritten query."},
-                    {"role": "user", "content": f"History:\n{chat_history}\n\nQuery: {user_query}"}
-                ]
+                    {
+                        "role": "system",
+                        "content": "Rewrite the follow-up query into a standalone search query using the chat history. Return only the rewritten query.",
+                    },
+                    {"role": "user", "content": f"History:\n{chat_history}\n\nQuery: {user_query}"},
+                ],
             )
             standalone_query = rewrite_resp.choices[0].message.content.strip()
             self._emit(callback, "QUERY_REWRITTEN", {
                 "original": user_query,
-                "standalone": standalone_query
+                "standalone": standalone_query,
+                "duration_ms": round((time.perf_counter() - t_mem) * 1000, 1),
             })
 
+        t_ret = time.perf_counter()
         query_vec = self._get_embeddings([standalone_query])[0]
-        dense_response = self.qdrant.query_points(
-            collection_name=self.collection_name,
-            query=query_vec,
-            limit=5
-        )
-        dense_results = {hit.payload["id"]: hit.payload for hit in dense_response.points}
+        if hasattr(self.qdrant, "query_points"):
+            dense_hits = self.qdrant.query_points(
+                collection_name=self.collection_name,
+                query=query_vec,
+                limit=5,
+            ).points
+        else:
+            dense_hits = self.qdrant.search(
+                collection_name=self.collection_name,
+                query_vector=query_vec,
+                limit=5,
+            )
+        dense_results = {hit.payload["id"]: hit.payload for hit in dense_hits}
 
         bm25_scores = self.bm25.get_scores(standalone_query.lower().split())
         top_bm25_idx = sorted(range(len(bm25_scores)), key=lambda i: bm25_scores[i], reverse=True)[:5]
         sparse_results = {
             self.chunks_store[i]["id"]: self.chunks_store[i]
-            for i in top_bm25_idx if bm25_scores[i] > 0
+            for i in top_bm25_idx
+            if bm25_scores[i] > 0
         }
 
         combined = {**dense_results, **sparse_results}
         candidates = list(combined.values())
+        ret_ms = round((time.perf_counter() - t_ret) * 1000, 1)
+
         self._emit(callback, "HYBRID_RETRIEVAL", {
             "dense_count": len(dense_results),
             "bm25_count": len(sparse_results),
-            "unique_merged": len(candidates)
+            "unique_merged": len(candidates),
+            "duration_ms": ret_ms,
+            "query_vector_sample": [round(x, 4) for x in query_vec[:12]],
         })
 
+        t_rerank = time.perf_counter()
         passages = [{"id": c["id"], "text": c["text"], "meta": c} for c in candidates]
         rerank_req = RerankRequest(query=standalone_query, passages=passages)
         reranked = self.reranker.rerank(rerank_req)[:3]
+        rerank_ms = round((time.perf_counter() - t_rerank) * 1000, 1)
 
         top_chunks = [item["meta"] for item in reranked]
         self._emit(callback, "RERANKING_DONE", {
+            "duration_ms": rerank_ms,
             "top_chunks": [
                 {
                     "id": item["meta"]["id"],
+                    "source": item["meta"]["source"],
                     "page": item["meta"]["page"],
-                    "score": round(float(item["score"]), 4)
+                    "score": round(float(item["score"]), 4),
+                    "tokens": item["meta"]["tokens"],
                 }
                 for item in reranked
-            ]
+            ],
         })
 
-        context_text = "\n\n".join([f"[Page {c['page']} - {c['source']}]: {c['text']}" for c in top_chunks])
+        context_text = "\n\n".join(
+            [f"} | Page {c['page']}]: {c['text']}" for c in top_chunks]
+        )
         system_prompt = (
-            "Answer strictly using the provided context. Cite page numbers like [Page X]. "
-            "If the answer is not in the context, say you do not have enough information."
+            "You are an enterprise RAG assistant. Answer strictly using the provided context. "
+            "Always cite sources as [Page X]. If the answer is not in the context, state that clearly."
         )
         user_prompt = f"Chat History:\n{chat_history}\n\nContext:\n{context_text}\n\nQuestion: {user_query}"
 
         prompt_tokens = self.count_tokens(system_prompt + user_prompt)
         self._emit(callback, "LLM_GENERATING", {
             "prompt_tokens": prompt_tokens,
-            "model": "gpt-4o-mini"
+            "model": self.llm_model,
         })
 
+        t_llm = time.perf_counter()
         response = self.llm.chat.completions.create(
-            model="gpt-4o-mini",
+            model=self.llm_model,
             messages=[
                 {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt}
-            ]
+                {"role": "user", "content": user_prompt},
+            ],
         )
+        llm_ms = round((time.perf_counter() - t_llm) * 1000, 1)
+        total_ms = round((time.perf_counter() - pipeline_start) * 1000, 1)
 
         answer = response.choices[0].message.content
         completion_tokens = response.usage.completion_tokens
@@ -197,8 +256,23 @@ class HybridRAGEngine:
         self._emit(callback, "COMPLETED", {
             "prompt_tokens": prompt_tokens,
             "completion_tokens": completion_tokens,
-            "total_tokens": total_tokens
+            "total_tokens": total_tokens,
+            "llm_ms": llm_ms,
+            "total_ms": total_ms,
         })
 
         return {
-            "answer
+            "answer": answer,
+            "citations": [{"page": c["page"], "source": c["source"]} for c in top_chunks],
+            "tokens": {
+                "prompt": prompt_tokens,
+                "completion": completion_tokens,
+                "total": total_tokens,
+            },
+            "latency_ms": {
+                "retrieval": ret_ms,
+                "rerank": rerank_ms,
+                "llm": llm_ms,
+                "total": total_ms,
+            },
+        }
