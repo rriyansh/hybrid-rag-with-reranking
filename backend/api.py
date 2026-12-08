@@ -12,9 +12,14 @@ from fastapi.responses import FileResponse, StreamingResponse
 from openai import APIConnectionError, AuthenticationError, RateLimitError
 from pypdf.errors import PdfReadError
 
-from .core.memory import ConversationMemory
-from .core.rag_engine import HybridRAGEngine, PDFIndexError
-from .core.uploads import MAX_PDF_BYTES, UploadError, staged_pdf
+try:
+    from .core.memory import ConversationMemory
+    from .core.rag_engine import HybridRAGEngine, PDFIndexError
+    from .core.uploads import MAX_PDF_BYTES, UploadError, staged_pdf
+except ImportError:
+    from core.memory import ConversationMemory
+    from core.rag_engine import HybridRAGEngine, PDFIndexError
+    from core.uploads import MAX_PDF_BYTES, UploadError, staged_pdf
 
 BASE_DIR = Path(__file__).resolve().parent
 ROOT_DIR = BASE_DIR.parent
@@ -156,7 +161,6 @@ def answer(query, session_id, callback=None):
 def reset_system(session_id: str = Form("default", max_length=128)):
     def reset():
         global history_scope
-        # Changing the corpus also invalidates old follow-up context.
         memory.clear_session(f"{history_scope}:{session_id}")
         engine.reset_index()
         history_scope = uuid4().hex
@@ -186,8 +190,6 @@ def ask_standard(query: str = Form(...), session_id: str = Form("default", max_l
 @app.post("/stream/upload")
 def stream_upload(file: UploadFile = File(...)):
     source = stage_upload(file)
-    # Stage while FastAPI still owns the incoming upload stream. The worker
-    # owns the temporary file after it starts and removes it on every outcome.
     try:
         path = source.__enter__()
     except UploadError as error:
