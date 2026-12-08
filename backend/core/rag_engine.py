@@ -7,7 +7,11 @@ from openai import OpenAI
 from pypdf import PdfReader
 from qdrant_client import QdrantClient
 from qdrant_client.models import Distance, PointStruct, VectorParams
-from .retrieval import build_keyword_index, keyword_hits
+
+try:
+    from .retrieval import build_keyword_index, keyword_hits
+except ImportError:
+    from retrieval import build_keyword_index, keyword_hits
 
 VECTOR_DIMENSION = 1536
 
@@ -31,7 +35,9 @@ class HybridRAGEngine:
         self.tokenizer = tiktoken.get_encoding("cl100k_base")
 
     def _init_collection(self):
-        self.qdrant.recreate_collection(
+        if self.qdrant.collection_exists(self.collection_name):
+            self.qdrant.delete_collection(self.collection_name)
+        self.qdrant.create_collection(
             collection_name=self.collection_name,
             vectors_config=VectorParams(size=VECTOR_DIMENSION, distance=Distance.COSINE),
         )
