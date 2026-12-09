@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#080c17" />
-  <title>Hybrid RAG Studio · Document Workbench</title>
+  <title>Hybrid RAG Studio · Multi-Model Document Workbench</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -17,7 +17,6 @@
       --panel: #101c24;
       --line: #2b3b46;
 
-      /* Typography System */
       --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
       --font-display: 'Barlow Condensed', 'Oswald', 'Plus Jakarta Sans', sans-serif;
     }
@@ -51,161 +50,6 @@
       gap: clamp(14px, 2.1vw, 28px);
       max-width: 1600px;
       margin-inline: auto;
-    }
-
-    /* Typography Utility Classes */
-    .typo-banner-display {
-      font-family: var(--font-display);
-      font-size: clamp(28px, 3.2vw, 36px);
-      font-weight: 800;
-      text-transform: uppercase;
-      line-height: 1.05;
-      letter-spacing: 0.02em;
-    }
-
-    .typo-banner-sub {
-      font-family: var(--font-sans);
-      font-size: clamp(14px, 1.3vw, 16px);
-      font-weight: 600;
-      line-height: 1.35;
-      letter-spacing: -0.01em;
-    }
-
-    .typo-section-heading {
-      font-family: var(--font-sans);
-      font-size: clamp(20px, 1.8vw, 22px);
-      font-weight: 700;
-      line-height: 1.25;
-      letter-spacing: -0.02em;
-    }
-
-    .typo-section-link {
-      font-family: var(--font-sans);
-      font-size: 13.5px;
-      font-weight: 600;
-      line-height: 1.2;
-    }
-
-    .typo-nav-title {
-      font-family: var(--font-sans);
-      font-size: 14.5px;
-      font-weight: 700;
-      line-height: 1.2;
-      letter-spacing: -0.01em;
-    }
-
-    .typo-nav-sub {
-      font-family: var(--font-sans);
-      font-size: 12.5px;
-      font-weight: 400;
-      line-height: 1.3;
-    }
-
-    .typo-input {
-      font-family: var(--font-sans);
-      font-size: 14px;
-      font-weight: 400;
-      line-height: 1.4;
-    }
-
-    .typo-nav-tab {
-      font-family: var(--font-sans);
-      font-size: 14px;
-      font-weight: 500;
-      line-height: 1.2;
-      white-space: nowrap;
-    }
-
-    .typo-nav-tab.is-active,
-    .typo-nav-tab[aria-current="step"] {
-      font-weight: 600;
-    }
-
-    .typo-nav-utility {
-      font-family: var(--font-sans);
-      font-size: 12px;
-      font-weight: 500;
-      line-height: 1.2;
-    }
-
-    .typo-tile-label {
-      font-family: var(--font-sans);
-      font-size: 12.5px;
-      font-weight: 600;
-      line-height: 1.3;
-      text-align: center;
-      display: -webkit-box;
-      -webkit-line-clamp: 2;
-      -webkit-box-orient: vertical;
-      overflow: hidden;
-    }
-
-    .typo-card-title {
-      font-family: var(--font-sans);
-      font-size: 13.5px;
-      font-weight: 500;
-      line-height: 1.35;
-      letter-spacing: -0.01em;
-      display: -webkit-box;
-      -webkit-line-clamp: 2;
-      -webkit-box-orient: vertical;
-      overflow: hidden;
-    }
-
-    .typo-card-meta {
-      font-family: var(--font-sans);
-      font-size: 12px;
-      font-weight: 400;
-      line-height: 1.3;
-    }
-
-    .typo-price {
-      font-family: var(--font-sans);
-      font-size: 14.5px;
-      font-weight: 700;
-      line-height: 1.2;
-      font-variant-numeric: tabular-nums;
-    }
-
-    .typo-price-mrp {
-      font-family: var(--font-sans);
-      font-size: 12px;
-      font-weight: 400;
-      text-decoration: line-through;
-      font-variant-numeric: tabular-nums;
-    }
-
-    .typo-body {
-      font-family: var(--font-sans);
-      font-size: 14.5px;
-      font-weight: 400;
-      line-height: 1.55;
-      letter-spacing: 0em;
-    }
-
-    .typo-caption {
-      font-family: var(--font-sans);
-      font-size: 12px;
-      font-weight: 400;
-      line-height: 1.45;
-    }
-
-    .typo-btn {
-      font-family: var(--font-sans);
-      font-size: 13.5px;
-      font-weight: 700;
-      line-height: 1;
-      letter-spacing: 0.02em;
-    }
-
-    .typo-badge {
-      font-family: var(--font-sans);
-      font-size: 10px;
-      font-weight: 700;
-      text-transform: uppercase;
-      line-height: 1;
-      letter-spacing: 0.04em;
-      font-variant-numeric: tabular-nums;
     }
 
     /* Masthead / Hero Banner */
@@ -261,7 +105,7 @@
       line-height: 1.35;
       letter-spacing: -0.01em;
       color: #aebdd2;
-      max-width: 56ch;
+      max-width: 60ch;
       margin: 0;
     }
 
@@ -275,13 +119,6 @@
       padding: clamp(14px, 2vw, 23px);
       display: flex;
       flex-direction: column;
-    }
-
-    .workspace {
-      gap: 14px;
-    }
-
-    .telemetry-panel {
       gap: 14px;
     }
 
@@ -301,7 +138,6 @@
       align-items: center;
     }
 
-    /* Section Headings & Action Links */
     .section-title {
       font-family: var(--font-sans);
       font-size: clamp(20px, 1.8vw, 22px);
@@ -332,7 +168,6 @@
       line-height: 1.45;
     }
 
-    /* Micro Badges & Utility Buttons */
     .badge {
       font-family: var(--font-sans);
       font-size: 10px;
@@ -394,12 +229,88 @@
       background: #bdf6de;
     }
 
-    button:disabled {
+    button:disabled,
+    select:disabled {
       opacity: 0.55;
       cursor: not-allowed;
     }
 
-    /* Top Workflow Navigation Tabs */
+    /* Model & Provider Control Studio */
+    .model-studio {
+      background: #121f28;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 12px;
+      display: grid;
+      gap: 10px;
+    }
+
+    .model-studio-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .model-studio-title {
+      font-size: 14.5px;
+      font-weight: 700;
+      line-height: 1.2;
+      letter-spacing: -0.01em;
+      color: #f8fafc;
+    }
+
+    .model-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    .model-card {
+      background: #0d171e;
+      border: 1px solid #263844;
+      border-radius: 10px;
+      padding: 10px;
+      display: grid;
+      gap: 7px;
+    }
+
+    .model-card label {
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      line-height: 1;
+      color: var(--mint);
+    }
+
+    .model-controls {
+      display: grid;
+      grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+      gap: 6px;
+    }
+
+    select.field-select {
+      width: 100%;
+      min-width: 0;
+      background: #080c17;
+      border: 1px solid #334155;
+      color: #f1f5f9;
+      padding: 8px 10px;
+      border-radius: 8px;
+      font-family: var(--font-sans);
+      font-size: 13px;
+      font-weight: 500;
+      line-height: 1.2;
+      outline: none;
+    }
+
+    select.field-select:focus {
+      border-color: #7dd3fc;
+    }
+
+    /* Workflow Steps */
     .workstep {
       padding: 0;
       margin: 0;
@@ -436,7 +347,7 @@
       font-variant-numeric: tabular-nums;
     }
 
-    /* Upload Box & Queue Cards */
+    /* Upload Box & Queue */
     .upload-box {
       margin: 0;
       border: 1px dashed #688f83;
@@ -581,7 +492,7 @@
       padding-inline: 8px;
     }
 
-    /* Library & Diagnostics Action Summaries */
+    /* Library */
     .library {
       border: 1px solid var(--line);
       border-radius: 10px;
@@ -628,7 +539,7 @@
       margin-top: 4px;
     }
 
-    /* Chat & Standard Body Text */
+    /* Chat */
     #chat-box {
       flex: 1;
       min-height: 170px;
@@ -747,7 +658,6 @@
       font-variant-numeric: tabular-nums;
     }
 
-    /* Example Prompts & Search Input */
     .prompt-bar {
       display: flex;
       flex-wrap: wrap;
@@ -787,13 +697,6 @@
       font-weight: 400;
       line-height: 1.4;
       outline: none;
-    }
-
-    input[type="text"]::placeholder {
-      font-family: var(--font-sans);
-      font-size: 14px;
-      font-weight: 400;
-      line-height: 1.4;
     }
 
     input[type="text"]:focus {
@@ -967,1096 +870,4 @@
       border-radius: 14px;
       padding: 14px;
       overflow-y: auto;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-
-    .log-entry {
-      background: #0d1323;
-      border-left: 3px solid #3b82f6;
-      padding: 9px 12px;
-      border-radius: 6px;
-    }
-
-    .log-entry.embed {
-      border-left-color: #a855f7;
-    }
-
-    .log-entry.rerank {
-      border-left-color: #f59e0b;
-    }
-
-    .log-entry.done {
-      border-left-color: #10b981;
-    }
-
-    .log-entry.err {
-      border-left-color: #ef4444;
-    }
-
-    .log-title {
-      font-family: var(--font-sans);
-      font-size: 10px;
-      font-weight: 700;
-      text-transform: uppercase;
-      line-height: 1;
-      letter-spacing: 0.04em;
-      color: #f8fafc;
-      margin-bottom: 5px;
-    }
-
-    .log-json {
-      font-family: var(--font-sans);
-      font-size: 12px;
-      font-weight: 400;
-      line-height: 1.45;
-      font-variant-numeric: tabular-nums;
-      color: #94a3b8;
-      white-space: pre-wrap;
-      overflow-wrap: anywhere;
-    }
-
-    /* Architecture Modal */
-    .modal {
-      background: #0d1323;
-      color: #f1f5f9;
-      border: 1px solid #334155;
-      border-radius: 16px;
-      max-width: min(860px, calc(100vw - 28px));
-      width: 100%;
-      max-height: 90dvh;
-      overflow: auto;
-      padding: 20px;
-    }
-
-    .modal::backdrop {
-      background: rgb(0 0 0 / 0.75);
-    }
-
-    .modal svg {
-      display: block;
-      min-width: 540px;
-      font-family: var(--font-sans);
-    }
-
-    .diagram {
-      overflow-x: auto;
-    }
-
-    .sr-only {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      padding: 0;
-      margin: -1px;
-      overflow: hidden;
-      clip-path: inset(50%);
-      white-space: nowrap;
-      border: 0;
-    }
-
-    [hidden] {
-      display: none !important;
-    }
-
-    /* Responsive Typography & Layout Adjustments */
-    @media (max-width: 980px) {
-      body {
-        grid-template-columns: minmax(0, 1fr);
-      }
-    }
-
-    @media (max-width: 520px) {
-      body {
-        gap: 20px;
-      }
-
-      .workspace {
-        padding: 14px;
-        gap: 12px;
-      }
-
-      .masthead h1 {
-        font-size: 22px;
-        margin-top: 16px;
-      }
-
-      .masthead p {
-        font-size: 13px;
-      }
-
-      .section-title {
-        font-size: 18px;
-      }
-
-      .brandline {
-        gap: 10px;
-      }
-
-      .workstep li {
-        font-size: 12px;
-        padding-inline: 5px;
-      }
-
-      .workstep li span {
-        margin-right: 2px;
-      }
-
-      .pipeline-grid {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 8px;
-      }
-
-      .stage-card {
-        padding: 10px;
-      }
-
-      .stage-name {
-        font-size: 13px;
-      }
-
-      .upload-box .btn-primary {
-        flex: 1 0 100%;
-      }
-
-      .msg {
-        max-width: 98%;
-        font-size: 14px;
-      }
-    }
-
-    @media (prefers-reduced-motion: reduce) {
-      *,
-      *::before,
-      *::after {
-        transition: none !important;
-      }
-
-      .stage-card.active {
-        transform: none;
-      }
-    }
-  </style>
-</head>
-<body>
-
-  <header class="masthead">
-    <div class="brandline">
-      <div class="brand"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5 9-5Zm9 9-9 5-9-5m18 4-9 5-9-5"/></svg> Research Workbench</div>
-      <div class="actions">
-        <span id="statusBadge" class="badge" role="status">Checking index…</span>
-        <button class="btn-ghost" onclick="toggleModal(true)">Architecture</button>
-      </div>
-    </div>
-    <h1 id="studioTitle">Hybrid RAG Studio</h1>
-    <p class="intro">Ask questions about your PDFs and see which pages the answer used.</p>
-  </header>
-
-  <main class="workspace" aria-labelledby="workspaceTitle">
-    <h2 class="section-title" id="workspaceTitle">Document workbench</h2>
-    <ol class="workstep" aria-label="Workflow progress">
-      <li id="step-index" aria-current="step"><span>01</span> Index PDF</li>
-      <li id="step-ask"><span>02</span> Ask a question</li>
-      <li id="step-review"><span>03</span> Review sources</li>
-    </ol>
-
-    <form class="upload-box" id="uploadForm">
-      <label class="upload-label" for="pdfFile">Add PDFs</label>
-      <p class="intro" id="dropHint">Drop or browse for up to 10 PDFs (20 MiB each). Review your queue before starting; files upload one at a time.</p>
-      <input type="file" id="pdfFile" accept=".pdf,application/pdf" multiple aria-describedby="dropHint" />
-      <button id="uploadBtn" class="btn-primary" type="submit" disabled>Index queue</button>
-      <button id="pauseQueueBtn" class="btn-ghost" type="button" hidden>Pause after this file</button>
-      <div id="fileSelection" class="file-selection" aria-live="polite" hidden></div>
-      <ul id="fileQueue" class="file-queue" aria-label="PDF upload queue" hidden></ul>
-    </form>
-
-    <details class="library" id="documentLibrary">
-      <summary id="libraryLabel">Indexed documents</summary>
-      <p id="libraryEmpty">Checking the index…</p>
-      <p><button id="refreshBtn" class="btn-ghost" type="button">Refresh status</button></p>
-      <ul id="libraryList" hidden></ul>
-      <p><button id="resetBtn" class="btn-ghost" type="button" onclick="resetSystem()">Reset index</button></p>
-    </details>
-
-    <h2 class="section-title ask-heading" id="questionTitle">Ask your documents</h2>
-    <div id="chat-box" role="log" aria-labelledby="questionTitle" tabindex="0">
-      <div class="msg bot" id="welcomeMessage">Add PDFs and choose Index queue. Once a PDF is indexed, ask about it. Sources appear beneath each answer when available.</div>
-    </div>
-    <div class="prompt-bar" role="group" aria-label="Example questions">
-      <span>Try</span>
-      <button type="button" class="btn-ghost" data-prompt="Summarize the main points of the indexed documents.">Summarize</button>
-      <button type="button" class="btn-ghost" data-prompt="Which terms or definitions are most important in the indexed documents?">Key terms</button>
-      <button type="button" class="btn-ghost" data-prompt="What conclusions are supported by the indexed documents?">Conclusions</button>
-    </div>
-    <form class="input-row" onsubmit="event.preventDefault(); askQuery()">
-      <label class="sr-only" for="queryInput">Question about your document</label>
-      <input type="text" id="queryInput" maxlength="4000" placeholder="Ask about your PDFs…" required />
-      <button id="sendBtn" class="btn-primary" type="submit">Ask</button>
-    </form>
-    <p id="feedback" class="feedback" role="status"></p>
-    <p id="copyStatus" class="sr-only" role="status"></p>
-  </main>
-
-  <aside class="telemetry-panel" aria-labelledby="pipelineTitle">
-    <div><p class="eyebrow">How your answer was found</p><h2 class="section-title" id="pipelineTitle">Retrieval pipeline</h2><p class="intro">Follow the active stage, then open diagnostics to inspect event details.</p></div>
-    <div class="pipeline-grid">
-      <div class="stage-card" id="card-ingest" style="--accent:#38bdf8;">
-        <div class="stage-top"><span class="stage-tag">01. Ingestion</span><span class="stage-ms" id="ms-ingest">-- ms</span></div>
-        <div class="stage-name">PDF Chunking</div>
-        <div class="stage-info" id="info-ingest">Waiting for document</div>
-      </div>
-
-      <div class="stage-card" id="card-embed" style="--accent:#a855f7;">
-        <div class="stage-top"><span class="stage-tag">02. Dense Index</span><span class="stage-ms" id="ms-embed">-- ms</span></div>
-        <div class="stage-name">Qdrant Vector DB</div>
-        <div class="stage-info" id="info-embed">1536-dim embeddings</div>
-      </div>
-
-      <div class="stage-card" id="card-bm25" style="--accent:#ec4899;">
-        <div class="stage-top"><span class="stage-tag">03. Lexical Index</span><span class="stage-ms" id="ms-bm25">-- ms</span></div>
-        <div class="stage-name">BM25 Keyword Map</div>
-        <div class="stage-info" id="info-bm25">Exact term scoring</div>
-      </div>
-
-      <div class="stage-card" id="card-hybrid" style="--accent:#6366f1;">
-        <div class="stage-top"><span class="stage-tag">04. Retrieval</span><span class="stage-ms" id="ms-hybrid">-- ms</span></div>
-        <div class="stage-name">Hybrid Fusion</div>
-        <div class="stage-info" id="info-hybrid">Dense + BM25 merge</div>
-      </div>
-
-      <div class="stage-card" id="card-rerank" style="--accent:#f59e0b;">
-        <div class="stage-top"><span class="stage-tag">05. Reranking</span><span class="stage-ms" id="ms-rerank">-- ms</span></div>
-        <div class="stage-name">FlashRank Cross-Encoder</div>
-        <div class="stage-info" id="info-rerank">Top-3 precision filter</div>
-      </div>
-
-      <div class="stage-card" id="card-llm" style="--accent:#10b981;">
-        <div class="stage-top"><span class="stage-tag">06. Generation</span><span class="stage-ms" id="ms-llm">-- ms</span></div>
-        <div class="stage-name" id="modelLabel">Answer generation</div>
-        <div class="stage-info" id="info-llm">0 tokens used</div>
-      </div>
-    </div>
-
-    <details class="diagnostics" id="diagnostics">
-      <summary>Pipeline diagnostics</summary>
-      <div class="diagnostics-content">
-        <button id="mapToggle" class="btn-ghost" type="button" aria-controls="mapPanel" aria-expanded="false">Load 3D chunk map</button>
-        <div class="canvas-wrapper" id="mapPanel" hidden>
-          <div class="canvas-overlay">
-            <span class="overlay-pill" id="canvasLabel">Chunk map · 0 nodes</span>
-            <span class="overlay-pill" id="vectorWeightsPill">Awaiting embeddings</span>
-          </div>
-          <div id="three-canvas" aria-hidden="true"></div>
-        </div>
-        <h3 class="section-title" id="eventsTitle">Pipeline activity</h3>
-        <div class="logs-box" id="logs" role="region" aria-labelledby="eventsTitle" tabindex="0"><p class="intro">Events will appear here as you index or ask.</p></div>
-      </div>
-    </details>
-  </aside>
-
-  <!-- Real SVG Architecture Diagram Modal -->
-  <dialog class="modal" id="archModal" aria-labelledby="archTitle" onclick="if(event.target===this) toggleModal(false)">
-    <div class="modal-content">
-      <div class="top-bar">
-        <h2 class="section-title" id="archTitle">How hybrid retrieval works</h2>
-        <button class="btn-ghost" onclick="toggleModal(false)">Close</button>
-      </div>
-      <p class="intro">PDF text is split into chunks for semantic and keyword search. The app merges both results, reranks them, and uses the best matches to answer with page references.</p>
-      <div class="diagram" role="region" aria-label="Scrollable architecture diagram" tabindex="0"><svg aria-hidden="true" viewBox="0 0 820 260" width="100%" style="background:#080c17; border-radius:12px; border:1px solid #1e293b; margin-top:10px;">
-        <defs>
-          <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-            <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
-          </marker>
-        </defs>
-        <rect x="20" y="95" width="110" height="60" rx="8" fill="#111a30" stroke="#38bdf8" stroke-width="1.5"/>
-        <text x="75" y="122" fill="#f8fafc" font-size="12" font-weight="700" text-anchor="middle">PDF Chunks</text>
-        <text x="75" y="140" fill="#94a3b8" font-size="10" text-anchor="middle">160w + Page Meta</text>
-
-        <line x1="130" y1="115" x2="180" y2="65" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrow)"/>
-        <line x1="130" y1="135" x2="180" y2="185" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrow)"/>
-
-        <rect x="185" y="30" width="135" height="60" rx="8" fill="#111a30" stroke="#a855f7" stroke-width="1.5"/>
-        <text x="252" y="57" fill="#f8fafc" font-size="12" font-weight="700" text-anchor="middle">Qdrant Vector DB</text>
-        <text x="252" y="75" fill="#94a3b8" font-size="10" text-anchor="middle">1536-dim Semantic</text>
-
-        <rect x="185" y="160" width="135" height="60" rx="8" fill="#111a30" stroke="#ec4899" stroke-width="1.5"/>
-        <text x="252" y="187" fill="#f8fafc" font-size="12" font-weight="700" text-anchor="middle">BM25 Index</text>
-        <text x="252" y="205" fill="#94a3b8" font-size="10" text-anchor="middle">Exact Keyword/ID</text>
-
-        <line x1="320" y1="60" x2="375" y2="115" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrow)"/>
-        <line x1="320" y1="190" x2="375" y2="135" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrow)"/>
-
-        <rect x="380" y="95" width="120" height="60" rx="8" fill="#111a30" stroke="#6366f1" stroke-width="1.5"/>
-        <text x="440" y="122" fill="#f8fafc" font-size="12" font-weight="700" text-anchor="middle">Hybrid Merge</text>
-        <text x="440" y="140" fill="#94a3b8" font-size="10" text-anchor="middle">Deduplicated Top-10</text>
-
-        <line x1="500" y1="125" x2="540" y2="125" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrow)"/>
-
-        <rect x="545" y="95" width="120" height="60" rx="8" fill="#111a30" stroke="#f59e0b" stroke-width="1.5"/>
-        <text x="605" y="122" fill="#f8fafc" font-size="12" font-weight="700" text-anchor="middle">FlashRank</text>
-        <text x="605" y="140" fill="#94a3b8" font-size="10" text-anchor="middle">Cross-Encoder Top-3</text>
-
-        <line x1="665" y1="125" x2="700" y2="125" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrow)"/>
-
-        <rect x="705" y="95" width="95" height="60" rx="8" fill="#111a30" stroke="#10b981" stroke-width="1.5"/>
-        <text x="752" y="122" fill="#f8fafc" font-size="12" font-weight="700" text-anchor="middle">LLM Answer</text>
-        <text x="752" y="140" fill="#94a3b8" font-size="10" text-anchor="middle">+ Page Citations</text>
-      </svg></div>
-    </div>
-  </dialog>
-
-  <script>
-    const sessionId = globalThis.crypto?.randomUUID?.() ?? ("session_" + Math.random().toString(36).slice(2));
-
-    // --- Real Three.js 3D Vector Space Visualization ---
-    const container = document.getElementById("three-canvas");
-    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-    let scene, camera, renderer;
-    const mapPanel = document.getElementById("mapPanel");
-    const mapToggle = document.getElementById("mapToggle");
-    const diagnostics = document.getElementById("diagnostics");
-    const sampleNodes = new Map();
-    let selectedChunks = [];
-    let indexCount = 0;
-    let renderFrame = 0;
-
-    function mapVisible() {
-      return renderer && diagnostics.open && !mapPanel.hidden && !document.hidden;
-    }
-
-    function drawMap() {
-      renderFrame = 0;
-      if (!mapVisible()) return;
-      if (!reducedMotion.matches) scene.rotation.y += isProcessing ? 0.012 : 0.002;
-      renderer.render(scene, camera);
-      if (!reducedMotion.matches) renderFrame = requestAnimationFrame(drawMap);
-    }
-
-    function requestMapDraw() {
-      if (!renderFrame && mapVisible()) renderFrame = requestAnimationFrame(drawMap);
-    }
-
-    function resizeMap() {
-      if (!renderer || !container.clientWidth || !container.clientHeight) return;
-      camera.aspect = container.clientWidth / container.clientHeight;
-      camera.updateProjectionMatrix();
-      renderer.setSize(container.clientWidth, container.clientHeight);
-      requestMapDraw();
-    }
-
-    function initMap() {
-      scene = new THREE.Scene();
-      camera = new THREE.PerspectiveCamera(55, 1, 0.1, 1000);
-      camera.position.z = 18;
-      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-      container.appendChild(renderer.domElement);
-      const grid = new THREE.GridHelper(24, 24, 0x314d50, 0x223739);
-      grid.position.y = -5;
-      scene.add(grid);
-      for (const [id, page] of sampleNodes) addChunkNode3D(id, page);
-      if (selectedChunks.length) visualizeQuery3D(selectedChunks);
-      new ResizeObserver(resizeMap).observe(container);
-      setIndexCount(indexCount);
-      resizeMap();
-    }
-
-    mapToggle.addEventListener("click", async () => {
-      mapPanel.hidden = !mapPanel.hidden;
-      mapToggle.setAttribute("aria-expanded", String(!mapPanel.hidden));
-      mapToggle.textContent = mapPanel.hidden ? "Show 3D chunk map" : "Hide 3D chunk map";
-      if (mapPanel.hidden) return;
-      if (renderer || container.querySelector(".canvas-fallback")) {
-        resizeMap();
-        return;
-      }
-
-      mapToggle.disabled = true;
-      mapToggle.textContent = "Loading 3D chunk map…";
-      try {
-        await new Promise((resolve, reject) => {
-          const script = document.createElement("script");
-          script.src = "https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js";
-          script.crossOrigin = "anonymous";
-          script.referrerPolicy = "no-referrer";
-          const timeout = setTimeout(() => {
-            script.remove();
-            reject(new Error("3D preview timed out"));
-          }, 8000);
-          script.onload = () => { clearTimeout(timeout); resolve(); };
-          script.onerror = () => { clearTimeout(timeout); reject(new Error("3D preview unavailable")); };
-          document.head.append(script);
-        });
-        initMap();
-      } catch {
-        renderer?.dispose();
-        renderer = null;
-        const fallback = textNode("p", "canvas-fallback", "3D preview unavailable. The pipeline and document tools still work.");
-        container.replaceChildren(fallback);
-        container.removeAttribute("aria-hidden");
-      } finally {
-        mapToggle.disabled = false;
-        mapToggle.textContent = "Hide 3D chunk map";
-      }
-    });
-    diagnostics.addEventListener("toggle", resizeMap);
-    document.addEventListener("visibilitychange", requestMapDraw);
-    reducedMotion.addEventListener("change", requestMapDraw);
-
-    const chunkMeshes = Object.create(null);
-    const MAX_MAP_NODES = 250;
-    let mapNodeCount = 0;
-    let queryMesh = null;
-    let beamLines = [];
-    let isProcessing = false;
-    let emptyIndex = null;
-    const feedback = document.getElementById("feedback");
-    const pdfInput = document.getElementById("pdfFile");
-    const uploadForm = document.getElementById("uploadForm");
-    const queryInput = document.getElementById("queryInput");
-    const fileSelection = document.getElementById("fileSelection");
-    const promptButtons = document.querySelectorAll("[data-prompt]");
-    const libraryEmpty = document.getElementById("libraryEmpty");
-    const libraryList = document.getElementById("libraryList");
-    const libraryLabel = document.getElementById("libraryLabel");
-    const FILE_LIMIT = 20 * 1024 * 1024;
-    const MAX_QUEUE_FILES = 10;
-    const fileQueue = document.getElementById("fileQueue");
-    const uploadButton = document.getElementById("uploadBtn");
-    const pauseButton = document.getElementById("pauseQueueBtn");
-    const queueItems = [];
-    let libraryNames = new Set();
-    let pauseRequested = false;
-    const queued = () => queueItems.filter(item => item.state === "queued");
-
-    function setWorkflowStep(active) {
-      for (const id of ["index", "ask", "review"]) {
-        const step = document.getElementById(`step-${id}`);
-        if (id === active) step.setAttribute("aria-current", "step");
-        else step.removeAttribute("aria-current");
-      }
-    }
-
-    function renderLibrary(files, message = "No PDFs indexed yet.") {
-      const names = Array.isArray(files) ? files.filter(file => typeof file === "string") : [];
-      libraryNames = new Set(names);
-      libraryLabel.textContent = names.length ? `Indexed documents (${names.length})` : "Indexed documents";
-      libraryList.replaceChildren();
-      for (const name of names) libraryList.append(textNode("li", "", name));
-      libraryList.hidden = !names.length;
-      libraryEmpty.hidden = !!names.length;
-      libraryEmpty.textContent = message;
-    }
-
-    function fileError(file) {
-      if (!file || !/\.pdf$/i.test(file.name)) return "Choose one PDF file.";
-      if (!file.size) return "That PDF is empty. Choose a different file.";
-      if (file.size > FILE_LIMIT) return "That PDF is larger than 20 MiB. Choose a smaller file.";
-      return "";
-    }
-
-    function queueNotice(message = "") {
-      fileSelection.hidden = !message;
-      fileSelection.textContent = message;
-    }
-
-    function moveQueueFocus(index) {
-      const row = fileQueue.children[Math.min(index, fileQueue.childElementCount - 1)];
-      (row?.querySelector("button:not([disabled])") || (!uploadButton.disabled ? uploadButton : pdfInput)).focus();
-    }
-
-    function renderQueue() {
-      fileQueue.replaceChildren();
-      fileQueue.hidden = !queueItems.length;
-      const size = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
-      for (const [index, item] of queueItems.entries()) {
-        const row = textNode("li", "queue-item", "");
-        row.dataset.state = item.state;
-        const details = document.createElement("div");
-        const description = {
-          queued: `Ready · ${size.format(item.file?.size / (1024 * 1024))} MiB`,
-          uploading: item.progress || "Uploading…",
-          error: item.error,
-          done: "Indexed"
-        }[item.state];
-        details.append(textNode("strong", "", item.name), textNode("p", "", description));
-        row.append(details);
-
-        if (item.state !== "uploading") {
-          const actions = textNode("div", "queue-actions", "");
-          const addButton = (label, onClick) => {
-            const button = textNode("button", "btn-ghost", label);
-            button.type = "button";
-            button.disabled = isProcessing;
-            button.setAttribute("aria-label", `${label} ${item.name}`);
-            button.addEventListener("click", onClick);
-            actions.append(button);
-          };
-          if (item.state === "error") addButton("Retry", () => {
-            if (isProcessing) return;
-            if (libraryNames.has(item.name)) {
-              queueNotice(`${item.name} is already listed in the index. Remove it from the queue before adding a replacement.`);
-              return;
-            }
-            item.state = "queued";
-            item.error = "";
-            renderQueue();
-            setWorkflowStep("index");
-            queueNotice("File moved back into the queue. Select Index queue to retry.");
-            uploadButton.focus();
-          });
-          const action = item.state === "done" ? "Dismiss" : "Remove";
-          addButton(action, () => {
-            if (isProcessing) return;
-            queueItems.splice(index, 1);
-            renderQueue();
-            if (!queued().length && emptyIndex === false) setWorkflowStep("ask");
-            queueNotice(`${item.name} removed from the queue${item.state === "done" ? "; it remains indexed" : ""}.`);
-            moveQueueFocus(index);
-          });
-          row.append(actions);
-        }
-
-        fileQueue.append(row);
-      }
-      const remaining = queued().length;
-      uploadButton.disabled = isProcessing || remaining === 0;
-      if (!isProcessing) uploadButton.textContent = remaining ? `Index queue (${remaining})` : "Index queue";
-    }
-
-    function stageFiles(files) {
-      if (isProcessing) return;
-      for (let i = queueItems.length - 1; i >= 0; i--) {
-        if (queueItems[i].state === "done") queueItems.splice(i, 1);
-      }
-      const rejected = [];
-      let added = 0;
-      for (const file of files) {
-        const name = file.name.trim();
-        const existing = queueItems.some(item => item.name === name);
-        const error = fileError(file) || (existing ? "already in the queue" : libraryNames.has(name) ? "already indexed" : "");
-        if (error) rejected.push(`${name}: ${error}`);
-        else if (queueItems.length >= MAX_QUEUE_FILES) {
-          rejected.push("Queue limit reached. Process or remove files first.");
-          break;
-        } else {
-          queueItems.push({file, name, state: "queued"});
-          added++;
-        }
-        if (rejected.length >= MAX_QUEUE_FILES) {
-          rejected.push("Only the first 10 issues are shown.");
-          break;
-        }
-      }
-      pdfInput.value = "";
-      renderQueue();
-      if (added) setWorkflowStep("index");
-      queueNotice([added ? `Added ${added} ${added === 1 ? "PDF" : "PDFs"} to the queue.` : "", ...rejected].filter(Boolean).join("\n"));
-    }
-
-    pdfInput.addEventListener("change", () => stageFiles(Array.from(pdfInput.files)));
-    uploadForm.addEventListener("submit", event => { event.preventDefault(); uploadPDF(); });
-    pauseButton.addEventListener("click", () => {
-      pauseRequested = true;
-      pauseButton.disabled = true;
-      feedback.textContent = "Pausing once the current PDF finishes.";
-    });
-    uploadForm.addEventListener("dragover", event => {
-      if (!event.dataTransfer?.types.includes("Files")) return;
-      event.preventDefault();
-      event.dataTransfer.dropEffect = isProcessing ? "none" : "copy";
-      uploadForm.classList.toggle("is-dragging", !isProcessing);
-    });
-    uploadForm.addEventListener("dragleave", event => {
-      if (!uploadForm.contains(event.relatedTarget)) uploadForm.classList.remove("is-dragging");
-    });
-    uploadForm.addEventListener("drop", event => {
-      if (!event.dataTransfer?.types.includes("Files")) return;
-      event.preventDefault();
-      uploadForm.classList.remove("is-dragging");
-      stageFiles(Array.from(event.dataTransfer.files));
-    });
-    for (const button of promptButtons) button.addEventListener("click", () => {
-      if (isProcessing || emptyIndex === true) return;
-      queryInput.value = button.dataset.prompt;
-      queryInput.focus();
-    });
-    queryInput.addEventListener("input", () => {
-      if (queryInput.value.trim()) setWorkflowStep("ask");
-    });
-    function setBusy(busy, status = "") {
-      isProcessing = busy;
-      feedback.textContent = status;
-      for (const id of ["resetBtn", "refreshBtn", "pdfFile"]) {
-        document.getElementById(id).disabled = busy;
-      }
-      queryInput.disabled = busy || emptyIndex === true;
-      document.getElementById("sendBtn").disabled = queryInput.disabled;
-      renderQueue();
-      for (const button of promptButtons) button.disabled = queryInput.disabled;
-    }
-
-    function textNode(tag, className, value) {
-      const el = document.createElement(tag);
-      el.className = className;
-      el.textContent = value;
-      return el;
-    }
-
-    function addMessage(kind, value, meta, error = false, copyValue = "") {
-      const chat = document.getElementById("chat-box");
-      const item = textNode("div", `msg ${kind}${error ? " error" : ""}`, value);
-      if (copyValue) {
-        item.classList.add("answer");
-        const head = textNode("div", "answer-head", "");
-        const copy = textNode("button", "btn-ghost", "Copy answer");
-        copy.type = "button";
-        copy.addEventListener("click", async () => {
-          const status = document.getElementById("copyStatus");
-          try {
-            await navigator.clipboard.writeText(copyValue);
-            copy.textContent = "Copied";
-            status.textContent = "Answer copied.";
-            setTimeout(() => { copy.textContent = "Copy answer"; }, 1800);
-          } catch {
-            status.textContent = "Could not access the clipboard. Select and copy the answer text.";
-            feedback.textContent = status.textContent;
-          }
-        });
-        head.append(textNode("strong", "", "Answer"), copy);
-        item.prepend(head);
-      }
-      if (meta) item.append(meta);
-      chat.append(item);
-      chat.scrollTop = chat.scrollHeight;
-    }
-
-    function setIndexCount(count) {
-      const badge = document.getElementById("statusBadge");
-      indexCount = count;
-      emptyIndex = count === 0;
-      badge.textContent = count === 0 ? "No chunks indexed" : `${count} ${count === 1 ? "chunk" : "chunks"} indexed`;
-      badge.classList.toggle("ready", count > 0);
-      document.getElementById("canvasLabel").textContent = `Chunk map · ${count} ${count === 1 ? "chunk" : "chunks"}${count > MAX_MAP_NODES && renderer ? ` (first ${MAX_MAP_NODES} plotted)` : ""}`;
-    }
-
-    function showError(error) {
-      const message = error instanceof Error ? error.message : String(error);
-      addMessage("bot", message, null, true);
-      appendLog("ERROR", { message }, "err");
-      return message;
-    }
-
-    function addChunkNode3D(chunkId, page) {
-      if (sampleNodes.size < MAX_MAP_NODES) sampleNodes.set(chunkId, page);
-      if (!renderer || chunkMeshes[chunkId] || mapNodeCount >= MAX_MAP_NODES) return;
-      const geo = new THREE.SphereGeometry(0.32, 16, 16);
-      const mat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
-      const mesh = new THREE.Mesh(geo, mat);
-      const angle = chunkId * 0.85;
-      const radius = 3 + (chunkId % 6) * 0.9;
-      mesh.position.set(Math.cos(angle) * radius, ((page % 5) - 2) * 1.4, Math.sin(angle) * radius);
-      scene.add(mesh);
-      chunkMeshes[chunkId] = mesh;
-      document.getElementById("canvasLabel").textContent = `Chunk map · ${++mapNodeCount} plotted`;
-      requestMapDraw();
-    }
-
-    function visualizeQuery3D(topChunkIds) {
-      selectedChunks = topChunkIds;
-      if (!renderer) return;
-      clearQueryMap();
-
-      Object.values(chunkMeshes).forEach(m => {
-        m.material.color.setHex(0x38bdf8);
-        m.scale.set(1, 1, 1);
-      });
-
-      const qGeo = new THREE.OctahedronGeometry(0.55);
-      const qMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b, wireframe: true });
-      queryMesh = new THREE.Mesh(qGeo, qMat);
-      queryMesh.position.set(0, 2.5, 0);
-      scene.add(queryMesh);
-
-      topChunkIds.forEach(id => {
-        const target = chunkMeshes[id];
-        if (!target) return;
-        target.material.color.setHex(0x10b981);
-        target.scale.set(1.6, 1.6, 1.6);
-
-        const points = [queryMesh.position, target.position];
-        const lineGeo = new THREE.BufferGeometry().setFromPoints(points);
-        const lineMat = new THREE.LineBasicMaterial({ color: 0x10b981 });
-        const line = new THREE.Line(lineGeo, lineMat);
-        scene.add(line);
-        beamLines.push(line);
-      });
-      requestMapDraw();
-    }
-
-    function disposeMesh(mesh) {
-      scene.remove(mesh);
-      mesh.geometry.dispose();
-      mesh.material.dispose();
-    }
-
-    function clearQueryMap() {
-      beamLines.forEach(disposeMesh);
-      beamLines = [];
-      if (queryMesh) disposeMesh(queryMesh);
-      queryMesh = null;
-    }
-
-    function toggleModal(open) {
-      const dialog = document.getElementById("archModal");
-      if (open && !dialog.open) dialog.showModal();
-      else if (!open && dialog.open) dialog.close();
-    }
-
-    function setActiveCard(id) {
-      document.querySelectorAll(".stage-card").forEach(c => c.classList.remove("active"));
-      if (id) document.getElementById(id).classList.add("active");
-    }
-
-    function appendLog(step, data, cls = "") {
-      const box = document.getElementById("logs");
-      const el = document.createElement("div");
-      el.className = `log-entry ${cls}`;
-      el.append(textNode("div", "log-title", step), textNode("div", "log-json", JSON.stringify(data, null, 2)));
-      if (box.childElementCount >= 150) box.firstElementChild.remove();
-      box.appendChild(el);
-      box.scrollTop = box.scrollHeight;
-    }
-
-    async function checkedFetch(url, options) {
-      const res = await fetch(url, options);
-      if (!res.ok) {
-        const payload = await res.json().catch(() => null);
-        const detail = typeof payload?.detail === "string" ? payload.detail.trim() : "";
-        const error = new Error(detail || `Request failed (${res.status}). Check the backend and try again.`);
-        error.status = res.status;
-        throw error;
-      }
-      return res;
-    }
-
-    async function readSSE(res, handler) {
-      if (!res.body || !res.headers.get("content-type")?.includes("text/event-stream")) {
-        throw new Error("The server did not return a pipeline stream.");
-      }
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buf = "";
-      function dispatch(ev) {
-        const body = ev.split(/\r?\n/).filter(line => line.startsWith("data:"))
-          .map(line => line.slice(5).replace(/^ /, "")).join("\n");
-        if (body) handler(JSON.parse(body));
-      }
-      try {
-        while (true) {
-          const { value, done } = await reader.read();
-          buf += decoder.decode(value, { stream: !done });
-          const events = buf.split(/\r?\n\r?\n/);
-          buf = events.pop();
-          for (const ev of events) dispatch(ev);
-          if (done) {
-            dispatch(buf);
-            break;
-          }
-        }
-      } finally {
-        await reader.cancel().catch(() => {});
-        reader.releaseLock();
-      }
-    }
-
-    async function syncStatus() {
-      try {
-        const res = await checkedFetch("/status");
-        const data = await res.json();
-        if (!Number.isInteger(data.total_chunks) || data.total_chunks < 0) throw new Error("Invalid index status");
-        for (let i = 0; i < Math.min(data.total_chunks, MAX_MAP_NODES); i++) {
-          if (!sampleNodes.has(i)) addChunkNode3D(i, 1);
-        }
-        setIndexCount(data.total_chunks);
-        renderLibrary(data.indexed_files);
-        setWorkflowStep(queued().length || emptyIndex ? "index" : "ask");
-        if (typeof data.llm_model === "string" && data.llm_model) document.getElementById("modelLabel").textContent = data.llm_model;
-        const welcome = document.getElementById("welcomeMessage");
-        if (welcome && !emptyIndex) welcome.textContent = "The index is ready. Try an example below or ask your own question.";
-        return true;
-      } catch {
-        emptyIndex = null;
-        const badge = document.getElementById("statusBadge");
-        badge.textContent = "Index status unavailable";
-        badge.classList.remove("ready");
-        const knownNames = libraryNames;
-        renderLibrary([], "Index status unavailable. Try refreshing.");
-        libraryNames = knownNames;
-        return false;
-      }
-    }
-
-    async function refreshIndex() {
-      if (isProcessing) return;
-      setBusy(true, "Checking index…");
-      const ok = await syncStatus();
-      setBusy(false, ok ? "" : "Could not check the index. Make sure the backend is running.");
-    }
-    document.getElementById("refreshBtn").addEventListener("click", refreshIndex);
-    refreshIndex();
-
-    async function resetSystem() {
-      if (isProcessing || !window.confirm("Clear the shared document index, this browser’s conversation, and its pending upload queue?")) return;
-      setBusy(true, "Resetting index…");
-      let status = "Index cleared.";
-      const fd = new FormData();
-      fd.append("session_id", sessionId);
-      try {
-        await checkedFetch("/reset", { method: "POST", body: fd });
-        if (renderer) {
-          clearQueryMap();
-          Object.values(chunkMeshes).forEach(disposeMesh);
-          for (const k in chunkMeshes) delete chunkMeshes[k];
-          mapNodeCount = 0;
-        }
-        document.getElementById("logs").replaceChildren();
-        document.getElementById("chat-box").replaceChildren();
-        document.getElementById("pdfFile").value = "";
-        document.getElementById("queryInput").value = "";
-        sampleNodes.clear();
-        selectedChunks = [];
-        queueItems.splice(0);
-        queueNotice();
-        renderQueue();
-        setIndexCount(0);
-        setWorkflowStep("index");
-        renderLibrary([]);
-        requestMapDraw();
-        setActiveCard(null);
-        document.querySelectorAll(".stage-ms").forEach(el => { el.textContent = "-- ms"; });
-        const defaults = { ingest: "Waiting for document", embed: "1536-dim embeddings", bm25: "Exact term scoring", hybrid: "Dense + BM25 merge", rerank: "Top-3 precision filter", llm: "0 tokens used" };
-        for (const [stage, detail] of Object.entries(defaults)) document.getElementById(`info-${stage}`).textContent = detail;
-        document.getElementById("vectorWeightsPill").textContent = "Awaiting embeddings";
-        addMessage("bot", "Select and index a PDF to start again.");
-      } catch (error) {
-        status = showError(error);
-      } finally {
-        setBusy(false, status);
-      }
-    }
-
-    async function indexFile(item) {
-      const fd = new FormData();
-      fd.append("file", item.file);
-      let complete = false;
-      let terminal = false;
-      let failure;
-      const res = await checkedFetch("/stream/upload", { method: "POST", body: fd });
-      await readSSE(res, ev => {
-        if (ev.step === "INGESTION_START") {
-          item.progress = `Reading ${ev.data.total_pages} pages…`;
-          renderQueue();
-          setActiveCard("card-ingest");
-          document.getElementById("info-ingest").innerText = `${ev.data.file} (${ev.data.total_pages} pages)`;
-          appendLog(ev.step, ev.data);
-        } else if (ev.step === "CHUNKING") {
-          addChunkNode3D(ev.data.chunk_id, ev.data.page);
-          document.getElementById("info-ingest").innerText = `Chunk #${ev.data.chunk_id} (${ev.data.tokens} tokens)`;
-          appendLog(ev.step, ev.data);
-        } else if (ev.step === "EMBEDDING_DONE") {
-          item.progress = "Building keyword index…";
-          renderQueue();
-          setActiveCard("card-embed");
-          document.getElementById("ms-ingest").innerText = `${ev.data.chunking_ms} ms`;
-          document.getElementById("ms-embed").innerText = `${ev.data.duration_ms} ms`;
-          document.getElementById("info-embed").innerText = `${ev.data.chunks_embedded} vectors (${ev.data.model})`;
-          document.getElementById("vectorWeightsPill").innerText = `Vector[0..5]: [${ev.data.sample_vector.slice(0, 6).join(", ")}]`;
-          appendLog(ev.step, ev.data, "embed");
-        } else if (ev.step === "INDEXING_COMPLETE") {
-          setActiveCard("card-bm25");
-          document.getElementById("ms-bm25").innerText = `${ev.data.bm25_ms} ms`;
-          document.getElementById("info-bm25").innerText = `${ev.data.total_indexed_chunks} total chunks`;
-          complete = true;
-          setIndexCount(ev.data.total_indexed_chunks);
-          renderLibrary(ev.data.indexed_files);
-          appendLog(ev.step, ev.data, "done");
-        } else if (ev.step === "ERROR") {
-          failure = new Error(ev.data.message || "Could not index this PDF.");
-          failure.status = ev.data.status;
-          appendLog(ev.step, ev.data, "err");
-        } else if (ev.step === "DONE") {
-          terminal = true;
-        }
-      });
-      if (failure) {
-        failure.confirmed = terminal;
-        throw failure;
-      }
-      if (!complete) throw new Error("Indexing ended without confirmation. Refresh the library before retrying.");
-      return terminal;
-    }
-
-    async function uploadPDF() {
-      if (isProcessing) return;
-      const batch = queued();
-      if (!batch.length) return;
-
-      pauseRequested = false;
-      setWorkflowStep("index");
-      setBusy(true, "Starting upload queue…");
-      uploadButton.textContent = "Indexing…";
-      pauseButton.disabled = false;
-      queueNotice();
-      document.getElementById("logs").replaceChildren();
-      let successes = 0;
-      let failures = 0;
-      let caution = "";
-
-      try {
-        for (const [index, item] of batch.entries()) {
-          if (pauseRequested) break;
-          pauseButton.hidden = index === batch.length - 1;
-          if (libraryNames.has(item.name)) {
-            failures++;
-            item.state = "error";
-            item.error = "A PDF with this filename is already indexed.";
-            renderQueue();
-            continue;
-          }
-          item.state = "uploading";
-          item.progress = "Uploading PDF…";
-          feedback.textContent = `Indexing PDF ${index + 1} of ${batch.length}: ${item.name}`;
-          renderQueue();
-          try {
-            const terminal = await indexFile(item);
-            successes++;
-            item.state = "done";
-            item.file = null;
-            if (!terminal) {
-              caution = "The PDF was indexed, but its connection ended unexpectedly. Refresh the index before continuing.";
-              break;
-            }
-          } catch (error) {
-            failures++;
-            item.state = "error";
-            item.error = error.message || "Could not index this PDF.";
-            if (!error.status) {
-              caution = "The last upload did not return a reliable result. Refresh the index before trying again.";
-              await syncStatus();
-              break;
-            }
-            if ([401, 403, 409, 429, 503].includes(error.status) || (error.status >= 500 && !error.confirmed)) {
-              caution = "The server could not accept more uploads. Resolve the file error before resuming.";
-              break;
-            }
-          } finally {
-            renderQueue();
-          }
-        }
-      } finally {
-        const remaining = queued().length;
-        const tally = `${successes} indexed · ${failures} failed · ${remaining} still queued.`;
-        const status = [tally, caution || (pauseRequested && remaining ? "Queue paused." : "")].filter(Boolean).join(" ");
-        pauseButton.hidden = true;
-        setWorkflowStep(remaining || emptyIndex !== false ? "index" : "ask");
-        if (successes) addMessage("bot", `Indexed ${successes} ${successes === 1 ? "PDF" : "PDFs"}. Open Indexed documents to check the files.`);
-        setBusy(false, status);
-        if (successes && !remaining && !failures) queryInput.focus();
-        else if (remaining) uploadButton.focus();
-        else moveQueueFocus(0);
-      }
-    }
-
-    async function askQuery() {
-      if (isProcessing) return;
-      const input = document.getElementById("queryInput");
-      const query = input.value.trim();
-      if (!query) return;
-      if (emptyIndex) {
-        feedback.textContent = "Index a PDF before asking a question.";
-        document.getElementById("pdfFile").focus();
-        return;
-      }
-
-      input.value = "";
-      const btn = document.getElementById("sendBtn");
-      btn.textContent = "Asking…";
-      setBusy(true, "Searching indexed documents…");
-      setWorkflowStep("ask");
-      addMessage("user", query);
-      document.getElementById("logs").replaceChildren();
-      let complete = false;
-      let status = "Answer received.";
-
-      const fd = new FormData();
-      fd.append("query", query);
-      fd.append("session_id", sessionId);
-
-      try {
-        const res = await checkedFetch("/stream/ask", { method: "POST", body: fd });
-        await readSSE(res, (ev) => {
-          if (ev.step === "MEMORY_CONTEXT" || ev.step === "QUERY_REWRITTEN") {
-            appendLog(ev.step, ev.data);
-          } else if (ev.step === "HYBRID_RETRIEVAL") {
-            setActiveCard("card-hybrid");
-            document.getElementById("ms-hybrid").innerText = `${ev.data.duration_ms} ms`;
-            document.getElementById("info-hybrid").innerText = `Dense: ${ev.data.dense_count} | BM25: ${ev.data.bm25_count}`;
-            document.getElementById("vectorWeightsPill").innerText = `QueryVec[0..5]: [${ev.data.query_vector_sample.slice(0, 6).join(", ")}]`;
-            appendLog(ev.step, ev.data, "embed");
-          } else if (ev.step === "RERANKING_DONE") {
-            setActiveCard("card-rerank");
-            document.getElementById("ms-rerank").innerText = `${ev.data.duration_ms} ms`;
-            const topScore = ev.data.top_chunks[0]?.score ?? 0;
-            document.getElementById("info-rerank").innerText = `Top relevance: ${topScore}`;
-            visualizeQuery3D(ev.data.top_chunks.map(c => c.id));
-            appendLog(ev.step, ev.data, "rerank");
-          } else if (ev.step === "LLM_GENERATING") {
-            setActiveCard("card-llm");
-            document.getElementById("info-llm").innerText = `Generating (${ev.data.prompt_tokens} prompt tokens)...`;
-            appendLog(ev.step, ev.data);
-          } else if (ev.step === "COMPLETED") {
-            setActiveCard("card-llm");
-            document.getElementById("ms-llm").innerText = `${ev.data.llm_ms ?? 0} ms`;
-            document.getElementById("info-llm").innerText = `${ev.data.total_tokens ?? 0} total tokens`;
-            appendLog(ev.step, ev.data, "done");
-          } else if (ev.step === "FINAL_ANSWER") {
-            const meta = textNode("div", "msg-meta", "");
-            const citations = Array.isArray(ev.data.citations) ? ev.data.citations : [];
-            const refs = [...new Set(citations.map(citation => `${citation.source ?? "Document"} · page ${citation.page ?? "unknown"}`))];
-            if (refs.length) {
-              const details = document.createElement("details");
-              details.open = true;
-              details.append(textNode("summary", "", `Sources (${refs.length})`));
-              const list = textNode("ul", "sources", "");
-              for (const ref of refs) list.append(textNode("li", "source-ref", ref));
-              details.append(list);
-              meta.append(details);
-            } else {
-              meta.append(textNode("p", "", "No pages cited for this reply."));
-            }
-            if (ev.data.latency_ms && ev.data.tokens) {
-              meta.append(textNode("p", "", `Latency: ${ev.data.latency_ms.total} ms · Tokens: ${ev.data.tokens.total ?? "not reported"}`));
-            }
-            const copyValue = [ev.data.answer, refs.length ? `Sources:\n${refs.join("\n")}` : ""].filter(Boolean).join("\n\n");
-            addMessage("bot", ev.data.answer, meta, false, copyValue);
-            if (refs.length) setWorkflowStep("review");
-            complete = true;
-          } else if (ev.step === "ERROR") {
-            throw new Error(ev.data.message || "Could not answer this question.");
-          }
-        });
-        if (!complete) throw new Error("The connection closed before an answer arrived.");
-      } catch (error) {
-        status = showError(error);
-        input.value = query;
-      } finally {
-        btn.textContent = "Ask";
-        setBusy(false, status);
-        input.focus();
-      }
-    }
-  </script>
-</body>
-</html>
+      display:
