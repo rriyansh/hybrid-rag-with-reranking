@@ -1,6 +1,11 @@
+
+import json
 import os
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 import time
 from typing import Callable, Dict, List, Optional
+
 import tiktoken
 from flashrank import Ranker, RerankRequest
 from pypdf import PdfReader
@@ -24,131 +29,224 @@ class PDFIndexError(ValueError):
 class HybridRAGEngine:
     def __init__(
         self,
-        api_key: Optional[str] = None,
-        llm_provider: Optional[str] = None,
-        llm_model: Optional[str] = None,
-        embed_provider: Optional[str] = None,
-        embed_model: Optional[str] = None,
+        api_key: str = "",
+        registry: Optional[ProviderRegistry] = None,
+        chat_provider: str = "openai",
+        llm_model: str = "gpt-4o-mini",
+        embedding_provider: str = "openai",
+        embedding_model: str = "text-embedding-3-small",
+        storage_path: Optional[str] = None,
     ):
-        if api_key and not os.getenv("OPENAI_API_KEY"):
-            os.environ["OPENAI_API_KEY"] = api_key
+        if registry is None:
+            env = dict(os.environ)
+            if api_key:
+                env["OPENAI_API_KEY"] = api_key
+            registry = ProviderRegistry(env=env)
+        self.registry = registry
 
-        self.providers = ProviderRegistry()
-        ollama_status = self.providers.discover_ollama()
+        self.chat_provider = chat_provider
+        self.llm_model = llm_model
+        self.chat_base_url: Optional[str] = None
+        self.llm = self._build_client(chat_provider, llm_model)
 
-        # Smart startup default: honor .env, else prefer Ollama if running, else OpenAI
-        default_llm_prov = (
-            llm_provider
-            or os.getenv("DEFAULT_LLM_PROVIDER")
-            or ("ollama" if ollama_status["available"] else "openai")
-        ).strip().lower()
-
-        default_embed_prov = (
-            embed_provider
-            or os.getenv("DEFAULT_EMBED_PROVIDER")
-            or ("ollama" if ollama_status["available"] else "openai")
-        ).strip().lower()
-
-        self.llm_provider = default_llm_prov
-        self.llm_model = (
-            llm_model
-            or os.getenv("DEFAULT_LLM_MODEL")
-            or self._pick_default_model(default_llm_prov, "chat", ollama_status)
-        )
-
-        self.embed_provider = default_embed_prov
-        self.embedding_model = (
-            embed_model
-            or os.getenv("DEFAULT_EMBED_MODEL")
-            or self._pick_default_model(default_embed_prov, "embed", ollama_status)
-        )
-
-        self.llm = self._safe_init_client(self.llm_provider)
-        self.embed_llm = self._safe_init_client(self.embed_provider)
+        self.embedding_provider = embedding_provider
+        self.embedding_model = embedding_model
+        self.embedding_base_url: Optional[str] = None
+        self.embed_client = self._build_client(embedding_provider, embedding_model)
 
         self.reranker = Ranker(model_name="ms-marco-MiniLM-L-12-v2")
-        self.qdrant = QdrantClient(":memory:")
+        self.storage_dir = Path(storage_path) if storage_path and storage_path != ":memory:" else None
+        if self.storage_dir:
+            self.storage_dir.mkdir(parents=True, exist_ok=True)
+            self.qdrant = QdrantClient(path=str(self.storage_dir / "qdrant"))
+            self.meta_file = self.storage_dir / "corpus_state.json"
+        else:
+            self.qdrant = QdrantClient(":memory:")
+            self.meta_file = None
+
         self.collection_name = "enterprise_docs"
-        self.vector_dim: Optional[int] = None
+        self.vector_dimension: Optional[int] = None
         self.chunks_store: List[Dict] = []
         self.indexed_files: List[str] = []
         self.bm25 = None
         self.tokenizer = tiktoken.get_encoding("cl100k_base")
 
-    def _pick_default_model(self, provider: str, kind: str, ollama_status: Dict) -> str:
-        if provider == "ollama" and ollama_status.get("available"):
-            candidates = ollama_status["embed_models" if kind == "embed" else "chat_models"]
-            if candidates:
-                return candidates[0]
-        cfg = self.providers.configs.get(provider)
-        if cfg:
-            return cfg.default_embed if kind == "embed" else cfg.default_llm
-        return "text-embedding-3-small" if kind == "embed" else "gpt-4o-mini"
+        if not self._restore_state():
+            self._init_collection(VECTOR_DIMENSION, lock_dimension=False)
 
-    def _safe_init_client(self, provider: str):
-        try:
-            return self.providers.get_client(provider)
-        except ValueError:
-            return None
+    def _build_client(
+        self,
+        provider: str,
+        model: str,
+        custom_base_url: Optional[str] = None,
+        custom_api_key: Optional[str] = None,
+    ):
+        endpoint = self.registry.resolve(
+            provider=provider,
+            model=model,
+            custom_base_url=custom_base_url,
+            custom_api_key=custom_api_key,
+        )
+        timeout = 90.0 if endpoint.is_local else 45.0
+        return self.registry.create_client(endpoint, timeout=timeout)
 
-    def _init_collection(self, dim: int):
+    def configure_models(
+        self,
+        chat_provider: Optional[str] = None,
+        llm_model: Optional[str] = None,
+        chat_base_url: Optional[str] = None,
+        embedding_provider: Optional[str] = None,
+        embedding_model: Optional[str] = None,
+        embedding_base_url: Optional[str] = None,
+        force_reset: bool = False,
+    ) -> Dict:
+        next_chat_provider = (chat_provider or self.chat_provider).strip().lower()
+        next_llm_model = (llm_model or self.llm_model).strip()
+        next_chat_url = chat_base_url.strip() if chat_base_url else (
+            self.chat_base_url if next_chat_provider == self.chat_provider else None
+        )
+
+        next_embed_provider = (embedding_provider or self.embedding_provider).strip().lower()
+        next_embed_model = (embedding_model or self.embedding_model).strip()
+        next_embed_url = embedding_base_url.strip() if embedding_base_url else (
+            self.embedding_base_url if next_embed_provider == self.embedding_provider else None
+        )
+
+        embedding_changed = (
+            next_embed_provider != self.embedding_provider
+            or next_embed_model != self.embedding_model
+            or next_embed_url != self.embedding_base_url
+        )
+
+        if embedding_changed and self.chunks_store and not force_reset:
+            raise PDFIndexError(
+                "Reset the index before switching the embedding model so vector spaces stay consistent."
+            )
+
+        new_llm_client = self._build_client(next_chat_provider, next_llm_model, next_chat_url)
+        new_embed_client = self._build_client(next_embed_provider, next_embed_model, next_embed_url)
+
+        self.chat_provider = next_chat_provider
+        self.llm_model = next_llm_model
+        self.chat_base_url = next_chat_url
+        self.llm = new_llm_client
+
+        self.embedding_provider = next_embed_provider
+        self.embedding_model = next_embed_model
+        self.embedding_base_url = next_embed_url
+        self.embed_client = new_embed_client
+
+        if embedding_changed:
+            self.reset_index()
+        else:
+            self._save_state()
+
+        return self.get_model_config()
+
+    def get_model_config(self) -> Dict:
+        return {
+            "chat_provider": getattr(self, "chat_provider", "openai"),
+            "llm_model": getattr(self, "llm_model", "gpt-4o-mini"),
+            "chat_base_url": getattr(self, "chat_base_url", None),
+            "embedding_provider": getattr(self, "embedding_provider", "openai"),
+            "embedding_model": getattr(self, "embedding_model", "text-embedding-3-small"),
+            "embedding_base_url": getattr(self, "embedding_base_url", None),
+            "vector_dimension": getattr(self, "vector_dimension", None),
+        }
+
+    def _init_collection(self, dimension: int, lock_dimension: bool = True):
         if self.qdrant.collection_exists(self.collection_name):
             self.qdrant.delete_collection(self.collection_name)
         self.qdrant.create_collection(
             collection_name=self.collection_name,
-            vectors_config=VectorParams(size=dim, distance=Distance.COSINE),
+            vectors_config=VectorParams(size=dimension, distance=Distance.COSINE),
         )
-        self.vector_dim = dim
+        self.vector_dimension = dimension if lock_dimension else None
 
-    def configure_models(
-        self,
-        llm_provider: Optional[str] = None,
-        llm_model: Optional[str] = None,
-        embed_provider: Optional[str] = None,
-        embed_model: Optional[str] = None,
-    ) -> Dict:
-        if llm_provider:
-            clean_llm_prov = llm_provider.strip().lower()
-            client = self.providers.get_client(clean_llm_prov)
-            self.llm_provider = clean_llm_prov
-            self.llm = client
-        if llm_model and llm_model.strip():
-            self.llm_model = llm_model.strip()
-
-        embed_changed = False
-        if embed_provider:
-            clean_emb_prov = embed_provider.strip().lower()
-            emb_client = self.providers.get_client(clean_emb_prov)
-            if clean_emb_prov != self.embed_provider:
-                embed_changed = True
-            self.embed_provider = clean_emb_prov
-            self.embed_llm = emb_client
-
-        if embed_model and embed_model.strip():
-            clean_emb_model = embed_model.strip()
-            if clean_emb_model != self.embedding_model:
-                embed_changed = True
-            self.embedding_model = clean_emb_model
-
-        if embed_changed:
-            self.reset_index()
-
-        return {
-            "llm_provider": self.llm_provider,
+    def _save_state(self):
+        meta_file = getattr(self, "meta_file", None)
+        if not meta_file:
+            return
+        payload = {
+            "chunks_store": self.chunks_store,
+            "indexed_files": self.indexed_files,
+            "vector_dimension": self.vector_dimension,
+            "chat_provider": self.chat_provider,
             "llm_model": self.llm_model,
-            "embed_provider": self.embed_provider,
+            "chat_base_url": self.chat_base_url,
+            "embedding_provider": self.embedding_provider,
             "embedding_model": self.embedding_model,
-            "vector_dim": self.vector_dim,
-            "index_reset": embed_changed,
+            "embedding_base_url": self.embedding_base_url,
         }
+        temporary = None
+        try:
+            with NamedTemporaryFile(
+                mode="w", encoding="utf-8", prefix=".corpus-state-",
+                dir=meta_file.parent, delete=False,
+            ) as out:
+                temporary = Path(out.name)
+                json.dump(payload, out, ensure_ascii=False)
+                out.flush()
+                os.fsync(out.fileno())
+            temporary.replace(meta_file)
+        finally:
+            if temporary:
+                temporary.unlink(missing_ok=True)
+
+    def _restore_state(self) -> bool:
+        if not self.meta_file or not self.meta_file.is_file():
+            return False
+        try:
+            data = json.loads(self.meta_file.read_text(encoding="utf-8"))
+            chunks = data.get("chunks_store")
+            files = data.get("indexed_files")
+            dim = data.get("vector_dimension")
+            if not isinstance(chunks, list) or not isinstance(files, list) or not chunks:
+                return False
+            if not isinstance(dim, int) or dim < 1 or not self.qdrant.collection_exists(self.collection_name):
+                return False
+
+            saved_embed_provider = data.get("embedding_provider")
+            saved_embed_model = data.get("embedding_model")
+            saved_embed_url = data.get("embedding_base_url")
+            if saved_embed_provider and saved_embed_model:
+                try:
+                    self.embed_client = self._build_client(
+                        saved_embed_provider, saved_embed_model, saved_embed_url
+                    )
+                    self.embedding_provider = saved_embed_provider
+                    self.embedding_model = saved_embed_model
+                    self.embedding_base_url = saved_embed_url
+                except ValueError:
+                    return False
+
+            saved_chat_provider = data.get("chat_provider")
+            saved_llm_model = data.get("llm_model")
+            saved_chat_url = data.get("chat_base_url")
+            if saved_chat_provider and saved_llm_model:
+                try:
+                    self.llm = self._build_client(saved_chat_provider, saved_llm_model, saved_chat_url)
+                    self.chat_provider = saved_chat_provider
+                    self.llm_model = saved_llm_model
+                    self.chat_base_url = saved_chat_url
+                except ValueError:
+                    pass
+
+            self.chunks_store = chunks
+            self.indexed_files = files
+            self.vector_dimension = dim
+            self.bm25 = build_keyword_index(chunk["text"] for chunk in chunks)
+            return True
+        except (OSError, ValueError, KeyError):
+            return False
 
     def reset_index(self):
-        if self.qdrant.collection_exists(self.collection_name):
-            self.qdrant.delete_collection(self.collection_name)
-        self.vector_dim = None
+        self._init_collection(VECTOR_DIMENSION, lock_dimension=False)
         self.chunks_store = []
         self.indexed_files = []
         self.bm25 = None
+        if getattr(self, "meta_file", None):
+            self.meta_file.unlink(missing_ok=True)
 
     def _emit(self, callback: Optional[Callable], step: str, data: dict):
         if callback:
@@ -157,26 +255,8 @@ class HybridRAGEngine:
     def count_tokens(self, text: str) -> int:
         return len(self.tokenizer.encode_ordinary(text))
 
-    def _chat_client(self, provider: Optional[str] = None):
-        if provider and getattr(self, "providers", None):
-            return self.providers.get_client(provider)
-        if getattr(self, "llm", None) is not None:
-            return self.llm
-        if getattr(self, "providers", None):
-            return self.providers.get_client(self.llm_provider)
-        raise RuntimeError("No chat LLM client is configured.")
-
-    def _embed_client(self):
-        if getattr(self, "embed_llm", None) is not None:
-            return self.embed_llm
-        if getattr(self, "llm", None) is not None:
-            return self.llm
-        if getattr(self, "providers", None):
-            return self.providers.get_client(self.embed_provider)
-        raise RuntimeError("No embedding client is configured.")
-
     def _get_embeddings(self, texts: List[str]) -> List[List[float]]:
-        client = self._embed_client()
+        client = getattr(self, "embed_client", None) or self.llm
         response = client.embeddings.create(
             input=texts,
             model=self.embedding_model,
@@ -185,18 +265,17 @@ class HybridRAGEngine:
         if [item.index for item in items] != list(range(len(texts))):
             raise RuntimeError("Embedding response indices did not match the requested text.")
         if not items or not items[0].embedding:
-            raise RuntimeError("Embedding provider returned empty vectors.")
+            raise RuntimeError("Embedding response returned an empty vector.")
 
-        detected_dim = len(items[0].embedding)
-        expected_dim = getattr(self, "vector_dim", None)
-        if expected_dim is None and not getattr(self, "providers", None):
-            # Preserve strict 1536 check when instantiated via __new__ in unit tests
-            expected_dim = VECTOR_DIMENSION
+        first_dim = len(items[0].embedding)
+        expected_dim = getattr(self, "vector_dimension", VECTOR_DIMENSION)
 
-        if expected_dim is not None and any(len(item.embedding) != expected_dim for item in items):
+        if expected_dim is None:
+            self._init_collection(first_dim, lock_dimension=True)
+            expected_dim = first_dim
+
+        if any(len(item.embedding) != expected_dim for item in items):
             raise RuntimeError("Embedding response used an unexpected vector dimension.")
-        if any(len(item.embedding) != detected_dim for item in items):
-            raise RuntimeError("Embedding batch returned inconsistent vector dimensions.")
         return [item.embedding for item in items]
 
     def ingest_pdf(self, file_path: str, callback: Optional[Callable] = None):
@@ -215,8 +294,6 @@ class HybridRAGEngine:
         self._emit(callback, "INGESTION_START", {
             "file": filename,
             "total_pages": len(reader.pages),
-            "embed_provider": getattr(self, "embed_provider", "openai"),
-            "embed_model": self.embedding_model,
         })
 
         for page_num, page in enumerate(reader.pages, start=1):
@@ -255,29 +332,24 @@ class HybridRAGEngine:
         t2 = time.perf_counter()
         keyword_index = build_keyword_index(chunk["text"] for chunk in combined_chunks)
         bm25_ms = round((time.perf_counter() - t2) * 1000, 1)
-
         t1 = time.perf_counter()
         vectors = []
         for start in range(0, len(new_chunks), 64):
             batch = new_chunks[start:start + 64]
             vectors.extend(self._get_embeddings([chunk["text"] for chunk in batch]))
-
-        dim = len(vectors[0])
-        if self.vector_dim is None or not self.qdrant.collection_exists(self.collection_name):
-            self._init_collection(dim)
-
         points = [
             PointStruct(id=c["id"], vector=vec, payload=c)
             for c, vec in zip(new_chunks, vectors)
         ]
         self.qdrant.upsert(collection_name=self.collection_name, points=points)
         embed_ms = round((time.perf_counter() - t1) * 1000, 1)
+        active_dim = len(vectors[0])
 
         self._emit(callback, "EMBEDDING_DONE", {
             "chunks_embedded": len(new_chunks),
-            "provider": getattr(self, "embed_provider", "openai"),
+            "provider": getattr(self, "embedding_provider", "openai"),
             "model": self.embedding_model,
-            "vector_dim": dim,
+            "vector_dim": active_dim,
             "duration_ms": embed_ms,
             "chunking_ms": chunk_ms,
             "sample_vector": [round(x, 4) for x in vectors[0][:12]],
@@ -286,28 +358,18 @@ class HybridRAGEngine:
         self.chunks_store = combined_chunks
         self.indexed_files = [*self.indexed_files, filename]
         self.bm25 = keyword_index
+        self._save_state()
         total_ms = round((time.perf_counter() - total_start) * 1000, 1)
 
         self._emit(callback, "INDEXING_COMPLETE", {
             "total_indexed_chunks": len(self.chunks_store),
             "indexed_files": self.indexed_files,
-            "vector_dim": dim,
             "bm25_ms": bm25_ms,
             "total_pipeline_ms": total_ms,
         })
 
-    def query(
-        self,
-        user_query: str,
-        chat_history: str = "",
-        callback: Optional[Callable] = None,
-        llm_provider: Optional[str] = None,
-        llm_model: Optional[str] = None,
-    ) -> Dict:
+    def query(self, user_query: str, chat_history: str = "", callback: Optional[Callable] = None) -> Dict:
         pipeline_start = time.perf_counter()
-        active_provider = (llm_provider or getattr(self, "llm_provider", "openai")).strip().lower()
-        active_model = (llm_model or self.llm_model).strip()
-        chat_client = self._chat_client(llm_provider if llm_provider else None)
 
         greetings = {"hi", "hello", "hey", "hii", "helo", "namaste"}
         if user_query.strip().lower().rstrip("!?.") in greetings:
@@ -315,7 +377,7 @@ class HybridRAGEngine:
             if self.chunks_store:
                 msg = (
                     f"Hello! {len(self.chunks_store)} chunks across {len(self.indexed_files)} file(s) "
-                    f"are indexed and ready ({active_provider} · {active_model}). Ask your question."
+                    f"are indexed and ready ({getattr(self, 'chat_provider', 'openai')}:{self.llm_model}). Ask your question."
                 )
             self._emit(callback, "COMPLETED", {"mode": "greeting", "total_tokens": 0, "total_ms": 0})
             return {"answer": msg, "citations": [], "tokens": {"prompt": 0, "completion": 0, "total": 0}}
@@ -331,8 +393,8 @@ class HybridRAGEngine:
         if chat_history:
             t_mem = time.perf_counter()
             self._emit(callback, "MEMORY_CONTEXT", {"history_used": True})
-            rewrite_resp = chat_client.chat.completions.create(
-                model=active_model,
+            rewrite_resp = self.llm.chat.completions.create(
+                model=self.llm_model,
                 messages=[
                     {
                         "role": "system",
@@ -430,13 +492,13 @@ class HybridRAGEngine:
         prompt_tokens = self.count_tokens(system_prompt + user_prompt)
         self._emit(callback, "LLM_GENERATING", {
             "prompt_tokens": prompt_tokens,
-            "provider": active_provider,
-            "model": active_model,
+            "provider": getattr(self, "chat_provider", "openai"),
+            "model": self.llm_model,
         })
 
         t_llm = time.perf_counter()
-        response = chat_client.chat.completions.create(
-            model=active_model,
+        response = self.llm.chat.completions.create(
+            model=self.llm_model,
             messages=[
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
@@ -453,8 +515,6 @@ class HybridRAGEngine:
         citations = list(dict.fromkeys((chunk["source"], chunk["page"]) for chunk in top_chunks))
 
         self._emit(callback, "COMPLETED", {
-            "provider": active_provider,
-            "model": active_model,
             "prompt_tokens": prompt_tokens,
             "completion_tokens": completion_tokens,
             "total_tokens": total_tokens,
@@ -465,7 +525,7 @@ class HybridRAGEngine:
         return {
             "answer": answer,
             "citations": [{"page": page, "source": source} for source, page in citations],
-            "model_used": {"provider": active_provider, "model": active_model},
+            "model_used": f"{getattr(self, 'chat_provider', 'openai')}/{self.llm_model}",
             "tokens": {
                 "prompt": prompt_tokens,
                 "completion": completion_tokens,
