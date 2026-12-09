@@ -1,166 +1,186 @@
+"""Unified AI provider registry and live local model discovery."""
+from dataclasses import dataclass
 import json
 import os
-from dataclasses import dataclass
 from typing import Dict, List, Optional
 from urllib.error import URLError
+from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
 from openai import OpenAI
 
-EMBEDDING_HINTS = ("embed", "bge", "e5-", "minilm", "snowflake-arctic-embed")
+SUPPORTED_PROVIDERS = ("ollama", "openai", "lmstudio", "openrouter", "custom")
+
+DEFAULT_MODELS: Dict[str, Dict[str, List[str]]] = {
+    "ollama": {
+        "chat": ["llama3.2", "qwen3:8b", "gemma4", "mistral"],
+        "embedding": ["nomic-embed-text", "mxbai-embed-large", "all-minilm"],
+    },
+    "openai": {
+        "chat": ["gpt-4o-mini", "gpt-4o", "gpt-4.1-mini"],
+        "embedding": ["text-embedding-3-small", "text-embedding-3-large"],
+    },
+    "lmstudio": {
+        "chat": ["local-model"],
+        "embedding": ["text-embedding-nomic-embed-text-v1.5"],
+    },
+    "openrouter": {
+        "chat": ["openai/gpt-4o-mini", "anthropic/claude-3.5-sonnet", "google/gemini-2.5-flash"],
+        "embedding": ["openai/text-embedding-3-small"],
+    },
+    "custom": {
+        "chat": [],
+        "embedding": [],
+    },
+}
+
+EMBEDDING_HINTS = ("embed", "bge", "minilm", "e5-", "gte-", "arctic-embed")
 
 
 @dataclass(frozen=True)
-class ProviderConfig:
-    name: str
-    label: str
-    base_url: str
+class ProviderEndpoint:
+    provider: str
+    model: str
+    base_url: Optional[str]
     api_key: str
-    default_llm: str
-    default_embed: str
     is_local: bool
 
 
+def normalize_base_url(url: str) -> str:
+    cleaned = url.strip().rstrip("/")
+    parsed = urlparse(cleaned)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError("Base URL must be a valid http:// or https:// endpoint.")
+    return cleaned
+
+
+def is_embedding_model_name(name: str) -> bool:
+    lowered = name.lower()
+    return any(hint in lowered for hint in EMBEDDING_HINTS)
+
+
 class ProviderRegistry:
-    def __init__(self):
-        self.ollama_host = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/")
-        self.openai_key = (os.getenv("OPENAI_API_KEY") or "").strip()
-        self.openai_base = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
-        self.custom_base = (os.getenv("CUSTOM_BASE_URL") or "").strip().rstrip("/")
-        self.custom_key = (os.getenv("CUSTOM_API_KEY") or "local-key").strip()
+    """Resolves credentials, endpoints, and live local model catalogs."""
 
-        self.configs: Dict[str, ProviderConfig] = {
-            "ollama": ProviderConfig(
-                name="ollama",
-                label="Ollama (Local)",
-                base_url=f"{self.ollama_host}/v1",
-                api_key="ollama",
-                default_llm=os.getenv("DEFAULT_LLM_MODEL", "qwen3:8b")
-                if os.getenv("DEFAULT_LLM_PROVIDER", "ollama") == "ollama"
-                else "qwen3:8b",
-                default_embed=os.getenv("DEFAULT_EMBED_MODEL", "nomic-embed-text")
-                if os.getenv("DEFAULT_EMBED_PROVIDER", "ollama") == "ollama"
-                else "nomic-embed-text",
-                is_local=True,
-            ),
-            "openai": ProviderConfig(
-                name="openai",
-                label="OpenAI (Cloud)",
-                base_url=self.openai_base,
-                api_key=self.openai_key,
-                default_llm=os.getenv("OPENAI_LLM_MODEL", "gpt-4o-mini"),
-                default_embed=os.getenv("OPENAI_EMBED_MODEL", "text-embedding-3-small"),
-                is_local=False,
-            ),
+    def __init__(self, env: Optional[Dict[str, str]] = None):
+        source = os.environ if env is None else env
+        self.openai_api_key = (source.get("OPENAI_API_KEY") or "").strip()
+        self.openrouter_api_key = (source.get("OPENROUTER_API_KEY") or "").strip()
+        self.ollama_api_key = (source.get("OLLAMA_API_KEY") or "").strip()
+        self.ollama_base_url = (source.get("OLLAMA_BASE_URL") or "http://localhost:11434/v1").strip().rstrip("/")
+        self.lmstudio_base_url = (source.get("LMSTUDIO_BASE_URL") or "http://localhost:1234/v1").strip().rstrip("/")
+
+    def resolve(
+        self,
+        provider: str,
+        model: str,
+        custom_base_url: Optional[str] = None,
+        custom_api_key: Optional[str] = None,
+    ) -> ProviderEndpoint:
+        kind = provider.strip().lower()
+        clean_model = model.strip()
+        if kind not in SUPPORTED_PROVIDERS:
+            raise ValueError(f"Unsupported provider '{provider}'. Choose from: {', '.join(SUPPORTED_PROVIDERS)}.")
+        if not clean_model or len(clean_model) > 160:
+            raise ValueError("Enter a valid model name between 1 and 160 characters.")
+
+        if kind == "openai":
+            key = (custom_api_key or self.openai_api_key).strip()
+            if not key:
+                raise ValueError("OPENAI_API_KEY is not configured. Add it to .env or switch to Ollama.")
+            return ProviderEndpoint(kind, clean_model, None, key, is_local=False)
+
+        if kind == "openrouter":
+            key = (custom_api_key or self.openrouter_api_key).strip()
+            if not key:
+                raise ValueError("OPENROUTER_API_KEY is not configured. Add it to .env or switch providers.")
+            return ProviderEndpoint(kind, clean_model, "https://openrouter.ai/api/v1", key, is_local=False)
+
+        if kind == "ollama":
+            base = normalize_base_url(custom_base_url) if custom_base_url else self.ollama_base_url
+            is_cloud = "ollama.com" in base
+            key = (custom_api_key or self.ollama_api_key or "ollama").strip()
+            return ProviderEndpoint(kind, clean_model, base, key, is_local=not is_cloud)
+
+        if kind == "lmstudio":
+            base = normalize_base_url(custom_base_url) if custom_base_url else self.lmstudio_base_url
+            return ProviderEndpoint(kind, clean_model, base, "lm-studio", is_local=True)
+
+        if not custom_base_url:
+            raise ValueError("A custom provider requires a valid base_url (e.g. http://localhost:8001/v1).")
+        base = normalize_base_url(custom_base_url)
+        key = (custom_api_key or "local-key").strip()
+        return ProviderEndpoint(kind, clean_model, base, key, is_local=True)
+
+    def create_client(self, endpoint: ProviderEndpoint, timeout: float = 60.0) -> OpenAI:
+        kwargs = {
+            "api_key": endpoint.api_key,
+            "timeout": timeout,
+            "max_retries": 1,
         }
+        if endpoint.base_url:
+            kwargs["base_url"] = endpoint.base_url
+        return OpenAI(**kwargs)
 
-        if self.custom_base:
-            self.configs["custom"] = ProviderConfig(
-                name="custom",
-                label="Custom OpenAI-Compatible",
-                base_url=self.custom_base,
-                api_key=self.custom_key,
-                default_llm=os.getenv("CUSTOM_LLM_MODEL", "local-model"),
-                default_embed=os.getenv("CUSTOM_EMBED_MODEL", "text-embedding-nomic-embed-text-v1.5"),
-                is_local=True,
-            )
-
-        self._clients: Dict[str, OpenAI] = {}
-
-    def validate_provider(self, provider: str) -> ProviderConfig:
-        key = (provider or "").strip().lower()
-        if key not in self.configs:
-            raise ValueError(f"Unsupported provider '{provider}'. Choose from: {', '.join(self.configs)}.")
-        cfg = self.configs[key]
-        if cfg.name == "openai" and not cfg.api_key:
-            raise ValueError("OPENAI_API_KEY is not configured. Add it to .env or switch to Ollama.")
-        return cfg
-
-    def get_client(self, provider: str) -> OpenAI:
-        cfg = self.validate_provider(provider)
-        if cfg.name not in self._clients:
-            # Local models can take longer on first cold load into RAM/VRAM
-            timeout = 120.0 if cfg.is_local else 45.0
-            self._clients[cfg.name] = OpenAI(
-                base_url=cfg.base_url,
-                api_key=cfg.api_key or "not-needed",
-                timeout=timeout,
-                max_retries=1,
-            )
-        return self._clients[cfg.name]
-
-    def discover_ollama(self) -> Dict:
-        url = f"{self.ollama_host}/api/tags"
+    @staticmethod
+    def _probe_openai_models(base_url: str, timeout: float = 1.5) -> Optional[List[str]]:
+        url = f"{base_url.rstrip('/')}/models"
         req = Request(url, headers={"Accept": "application/json"})
         try:
-            with urlopen(req, timeout=1.5) as resp:
+            with urlopen(req, timeout=timeout) as resp:
                 payload = json.loads(resp.read().decode("utf-8"))
-        except (URLError, TimeoutError, OSError, ValueError):
-            return {
-                "available": False,
-                "host": self.ollama_host,
-                "chat_models": [],
-                "embed_models": [],
-                "all_models": [],
-            }
+        except (OSError, URLError, ValueError):
+            return None
+        items = payload.get("data")
+        if not isinstance(items, list):
+            return []
+        names = [item["id"] for item in items if isinstance(item, dict) and isinstance(item.get("id"), str)]
+        return sorted(dict.fromkeys(names))
 
-        raw_models = payload.get("models") or []
-        all_names: List[str] = []
-        chat_models: List[str] = []
-        embed_models: List[str] = []
+    def discover_catalog(self) -> Dict:
+        ollama_live = self._probe_openai_models(self.ollama_base_url)
+        lmstudio_live = self._probe_openai_models(self.lmstudio_base_url)
 
-        for entry in raw_models:
-            name = entry.get("name") or entry.get("model")
-            if not isinstance(name, str) or not name.strip():
-                continue
-            clean_name = name.strip()
-            all_names.append(clean_name)
-            lowered = clean_name.lower()
-            if any(hint in lowered for hint in EMBEDDING_HINTS):
-                embed_models.append(clean_name)
-            else:
-                chat_models.append(clean_name)
+        ollama_chat = [m for m in (ollama_live or []) if not is_embedding_model_name(m)]
+        ollama_embed = [m for m in (ollama_live or []) if is_embedding_model_name(m)]
 
         return {
-            "available": True,
-            "host": self.ollama_host,
-            "chat_models": chat_models or all_names,
-            "embed_models": embed_models or all_names,
-            "all_models": all_names,
-        }
-
-    def catalog(self) -> Dict:
-        ollama_info = self.discover_ollama()
-        openai_ready = bool(self.openai_key)
-
-        providers = {
-            "ollama": {
-                "label": "Ollama (Local)",
-                "available": ollama_info["available"],
-                "host": ollama_info["host"],
-                "chat_models": ollama_info["chat_models"]
-                if ollama_info["available"]
-                else ["qwen3:8b", "llama3.3:8b", "gemma4", "mistral"],
-                "embed_models": ollama_info["embed_models"]
-                if ollama_info["available"]
-                else ["nomic-embed-text", "mxbai-embed-large", "all-minilm"],
-            },
-            "openai": {
-                "label": "OpenAI (Cloud)",
-                "available": openai_ready,
-                "chat_models": ["gpt-4o-mini", "gpt-4o", "gpt-4.1-mini", "gpt-4.1"],
-                "embed_models": ["text-embedding-3-small", "text-embedding-3-large"],
-            },
-        }
-
-        if "custom" in self.configs:
-            cfg = self.configs["custom"]
-            providers["custom"] = {
-                "label": cfg.label,
-                "available": True,
-                "host": cfg.base_url,
-                "chat_models": [cfg.default_llm],
-                "embed_models": [cfg.default_embed],
+            "providers": {
+                "ollama": {
+                    "label": "Ollama (Local)",
+                    "available": ollama_live is not None,
+                    "base_url": self.ollama_base_url,
+                    "installed_models": ollama_live or [],
+                    "chat_models": ollama_chat or DEFAULT_MODELS["ollama"]["chat"],
+                    "embedding_models": ollama_embed or DEFAULT_MODELS["ollama"]["embedding"],
+                },
+                "openai": {
+                    "label": "OpenAI (Cloud)",
+                    "available": bool(self.openai_api_key),
+                    "chat_models": DEFAULT_MODELS["openai"]["chat"],
+                    "embedding_models": DEFAULT_MODELS["openai"]["embedding"],
+                },
+                "lmstudio": {
+                    "label": "LM Studio (Local)",
+                    "available": lmstudio_live is not None,
+                    "base_url": self.lmstudio_base_url,
+                    "installed_models": lmstudio_live or [],
+                    "chat_models": lmstudio_live or DEFAULT_MODELS["lmstudio"]["chat"],
+                    "embedding_models": [
+                        m for m in (lmstudio_live or []) if is_embedding_model_name(m)
+                    ] or DEFAULT_MODELS["lmstudio"]["embedding"],
+                },
+                "openrouter": {
+                    "label": "OpenRouter (Cloud)",
+                    "available": bool(self.openrouter_api_key),
+                    "chat_models": DEFAULT_MODELS["openrouter"]["chat"],
+                    "embedding_models": DEFAULT_MODELS["openrouter"]["embedding"],
+                },
+                "custom": {
+                    "label": "Custom OpenAI-Compatible",
+                    "available": True,
+                    "chat_models": [],
+                    "embedding_models": [],
+                },
             }
-
-        return providers
+        }
