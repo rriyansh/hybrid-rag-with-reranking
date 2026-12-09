@@ -1,24 +1,27 @@
-import json
+
 import logging
 import os
+from pathlib import Path
 import queue
 import threading
-from pathlib import Path
 from typing import Optional
 from uuid import uuid4
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
-from openai import APIConnectionError, AuthenticationError, NotFoundError, RateLimitError
+from openai import APIConnectionError, APIStatusError, AuthenticationError, NotFoundError, RateLimitError
+from pydantic import BaseModel, Field
 from pypdf.errors import PdfReadError
 
 try:
     from .core.memory import ConversationMemory
+    from .core.providers import ProviderRegistry
     from .core.rag_engine import HybridRAGEngine, PDFIndexError
     from .core.uploads import MAX_PDF_BYTES, UploadError, staged_pdf
 except ImportError:
     from core.memory import ConversationMemory
+    from core.providers import ProviderRegistry
     from core.rag_engine import HybridRAGEngine, PDFIndexError
     from core.uploads import MAX_PDF_BYTES, UploadError, staged_pdf
 
@@ -30,13 +33,51 @@ log = logging.getLogger(__name__)
 load_dotenv(ROOT_DIR / ".env")
 load_dotenv(BASE_DIR / ".env")
 
-OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
+registry = ProviderRegistry()
+has_openai_key = bool(registry.openai_api_key)
 
-app = FastAPI(title="Hybrid RAG Multi-Model Workspace API")
-engine = HybridRAGEngine(api_key=OPENAI_API_KEY)
+default_chat_provider = os.getenv(
+    "DEFAULT_CHAT_PROVIDER",
+    "openai" if has_openai_key else "ollama",
+).strip().lower()
+default_chat_model = os.getenv(
+    "DEFAULT_CHAT_MODEL",
+    "gpt-4o-mini" if default_chat_provider == "openai" else "llama3.2",
+).strip()
+
+default_embed_provider = os.getenv(
+    "DEFAULT_EMBEDDING_PROVIDER",
+    "openai" if has_openai_key else "ollama",
+).strip().lower()
+default_embed_model = os.getenv(
+    "DEFAULT_EMBEDDING_MODEL",
+    "text-embedding-3-small" if default_embed_provider == "openai" else "nomic-embed-text",
+).strip()
+
+qdrant_path = os.getenv("QDRANT_PATH", ":memory:").strip()
+
+app = FastAPI(title="Hybrid RAG Workspace API")
+engine = HybridRAGEngine(
+    registry=registry,
+    chat_provider=default_chat_provider,
+    llm_model=default_chat_model,
+    embedding_provider=default_embed_provider,
+    embedding_model=default_embed_model,
+    storage_path=qdrant_path,
+)
 memory = ConversationMemory(storage_path=str(BASE_DIR / "chat_memory.json"))
 operation = threading.Lock()
 history_scope = uuid4().hex
+
+
+class ModelConfigRequest(BaseModel):
+    chat_provider: Optional[str] = Field(default=None, max_length=32)
+    llm_model: Optional[str] = Field(default=None, max_length=160)
+    chat_base_url: Optional[str] = Field(default=None, max_length=256)
+    embedding_provider: Optional[str] = Field(default=None, max_length=32)
+    embedding_model: Optional[str] = Field(default=None, max_length=160)
+    embedding_base_url: Optional[str] = Field(default=None, max_length=256)
+    force_reset: bool = False
 
 
 @app.get("/")
@@ -46,52 +87,48 @@ def serve_ui():
     return {"status": "Backend running", "docs": "/docs"}
 
 
+@app.get("/models")
+def list_models():
+    catalog = registry.discover_catalog()
+    active = engine.get_model_config()
+    return {
+        **catalog,
+        "active": active,
+        "embedding_locked": len(engine.chunks_store) > 0,
+    }
+
+
 @app.get("/status")
 def get_status():
     return {
         "indexed_files": list(engine.indexed_files),
         "total_chunks": len(engine.chunks_store),
-        "vector_dim": getattr(engine, "vector_dim", None),
-        "embed_provider": getattr(engine, "embed_provider", "openai"),
-        "embedding_model": engine.embedding_model,
-        "llm_provider": getattr(engine, "llm_provider", "openai"),
+        "chat_provider": engine.chat_provider,
         "llm_model": engine.llm_model,
+        "embedding_provider": engine.embedding_provider,
+        "embedding_model": engine.embedding_model,
+        "vector_dimension": engine.vector_dimension,
         "busy": operation.locked(),
     }
 
 
-@app.get("/models")
-def list_models():
-    return {
-        "active": {
-            "llm_provider": getattr(engine, "llm_provider", "openai"),
-            "llm_model": engine.llm_model,
-            "embed_provider": getattr(engine, "embed_provider", "openai"),
-            "embed_model": engine.embedding_model,
-            "vector_dim": getattr(engine, "vector_dim", None),
-        },
-        "providers": engine.providers.catalog() if getattr(engine, "providers", None) else {},
-    }
-
-
 @app.post("/config")
-def update_config(
-    llm_provider: Optional[str] = Form(None),
-    llm_model: Optional[str] = Form(None),
-    embed_provider: Optional[str] = Form(None),
-    embed_model: Optional[str] = Form(None),
-):
+def update_model_config(payload: ModelConfigRequest):
     def apply():
         global history_scope
-        res = engine.configure_models(
-            llm_provider=llm_provider,
-            llm_model=llm_model,
-            embed_provider=embed_provider,
-            embed_model=embed_model,
+        had_chunks = len(engine.chunks_store) > 0
+        updated = engine.configure_models(
+            chat_provider=payload.chat_provider,
+            llm_model=payload.llm_model,
+            chat_base_url=payload.chat_base_url,
+            embedding_provider=payload.embedding_provider,
+            embedding_model=payload.embedding_model,
+            embedding_base_url=payload.embedding_base_url,
+            force_reset=payload.force_reset,
         )
-        if res.get("index_reset"):
+        if had_chunks and len(engine.chunks_store) == 0:
             history_scope = uuid4().hex
-        return {"status": "configured", **res}
+        return {"status": "updated", "active": updated}
 
     return run_operation(apply)
 
@@ -102,22 +139,23 @@ def acquire_operation():
 
 
 def public_error(error):
-    if isinstance(error, ValueError) and not isinstance(error, PDFIndexError):
-        return 422, str(error)
-    if isinstance(error, UploadError):
-        return error.status_code, str(error)
+    if isinstance(error, (UploadError, ValueError)) and not isinstance(error, PdfReadError):
+        status = getattr(error, "status_code", 422)
+        return status, str(error)
     if isinstance(error, PDFIndexError):
         return 422, str(error)
     if isinstance(error, PdfReadError):
         return 422, "This PDF could not be read. Try exporting a fresh copy."
     if isinstance(error, AuthenticationError):
-        return 502, "Provider rejected the API key. Check your .env configuration and try again."
+        return 502, "The provider rejected the API key. Check your .env or switch to a local model."
     if isinstance(error, NotFoundError):
-        return 404, "Selected model was not found on the provider. For Ollama, run 'ollama pull <model>' first."
+        return 422, "The selected model was not found on the provider. Pull the model in Ollama or choose another."
     if isinstance(error, RateLimitError):
-        return 503, "Provider is rate-limiting requests or out of quota. Try again later or switch to a local Ollama model."
+        return 503, "Provider rate limit or quota exceeded. Try again later or switch to a local Ollama model."
     if isinstance(error, APIConnectionError):
-        return 503, "Could not reach the AI provider. If using Ollama, ensure 'ollama serve' is running."
+        return 503, "Could not reach the AI provider. If using Ollama or LM Studio, verify the local server is running."
+    if isinstance(error, APIStatusError):
+        return 502, f"Model provider returned HTTP {error.status_code}. Verify the selected model supports this operation."
     log.error("Workspace operation failed: %s", type(error).__name__)
     return 500, "The workspace could not complete the request. Check the server log and try again."
 
@@ -187,21 +225,10 @@ def validate_query(query):
     return stripped
 
 
-def answer(
-    query,
-    session_id,
-    callback=None,
-    llm_provider: Optional[str] = None,
-    llm_model: Optional[str] = None,
-):
+def answer(query, session_id, callback=None):
     scoped_id = f"{history_scope}:{session_id}"
     history = memory.get_formatted_history(scoped_id)
-    kwargs = {"chat_history": history, "callback": callback}
-    if llm_provider:
-        kwargs["llm_provider"] = llm_provider
-    if llm_model:
-        kwargs["llm_model"] = llm_model
-    result = engine.query(query, **kwargs)
+    result = engine.query(query, chat_history=history, callback=callback)
     if result.get("citations"):
         try:
             memory.add_turn(scoped_id, query, result["answer"])
@@ -235,14 +262,9 @@ def upload_standard(file: UploadFile = File(...)):
 
 
 @app.post("/ask")
-def ask_standard(
-    query: str = Form(...),
-    session_id: str = Form("default", max_length=128),
-    llm_provider: Optional[str] = Form(None),
-    llm_model: Optional[str] = Form(None),
-):
+def ask_standard(query: str = Form(...), session_id: str = Form("default", max_length=128)):
     query = validate_query(query)
-    return run_operation(lambda: answer(query, session_id, None, llm_provider, llm_model))
+    return run_operation(lambda: answer(query, session_id))
 
 
 @app.post("/stream/upload")
@@ -267,15 +289,10 @@ def stream_upload(file: UploadFile = File(...)):
 
 
 @app.post("/stream/ask")
-def stream_ask(
-    query: str = Form(...),
-    session_id: str = Form("default", max_length=128),
-    llm_provider: Optional[str] = Form(None),
-    llm_model: Optional[str] = Form(None),
-):
+def stream_ask(query: str = Form(...), session_id: str = Form("default", max_length=128)):
     query = validate_query(query)
     return stream_operation(
-        lambda callback: answer(query, session_id, callback, llm_provider, llm_model),
+        lambda callback: answer(query, session_id, callback),
         "FINAL_ANSWER",
         fallback={"answer": "No answer was generated.", "citations": []},
     )
