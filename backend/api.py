@@ -4,12 +4,13 @@ import os
 import queue
 import threading
 from pathlib import Path
+from typing import Optional
 from uuid import uuid4
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
-from openai import APIConnectionError, AuthenticationError, RateLimitError
+from openai import APIConnectionError, AuthenticationError, NotFoundError, RateLimitError
 from pypdf.errors import PdfReadError
 
 try:
@@ -30,10 +31,8 @@ load_dotenv(ROOT_DIR / ".env")
 load_dotenv(BASE_DIR / ".env")
 
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
-if not OPENAI_API_KEY:
-    raise RuntimeError("OPENAI_API_KEY is missing. Set it in .env or environment variables.")
 
-app = FastAPI(title="Hybrid RAG Workspace API")
+app = FastAPI(title="Hybrid RAG Multi-Model Workspace API")
 engine = HybridRAGEngine(api_key=OPENAI_API_KEY)
 memory = ConversationMemory(storage_path=str(BASE_DIR / "chat_memory.json"))
 operation = threading.Lock()
@@ -52,10 +51,49 @@ def get_status():
     return {
         "indexed_files": list(engine.indexed_files),
         "total_chunks": len(engine.chunks_store),
+        "vector_dim": getattr(engine, "vector_dim", None),
+        "embed_provider": getattr(engine, "embed_provider", "openai"),
         "embedding_model": engine.embedding_model,
+        "llm_provider": getattr(engine, "llm_provider", "openai"),
         "llm_model": engine.llm_model,
         "busy": operation.locked(),
     }
+
+
+@app.get("/models")
+def list_models():
+    return {
+        "active": {
+            "llm_provider": getattr(engine, "llm_provider", "openai"),
+            "llm_model": engine.llm_model,
+            "embed_provider": getattr(engine, "embed_provider", "openai"),
+            "embed_model": engine.embedding_model,
+            "vector_dim": getattr(engine, "vector_dim", None),
+        },
+        "providers": engine.providers.catalog() if getattr(engine, "providers", None) else {},
+    }
+
+
+@app.post("/config")
+def update_config(
+    llm_provider: Optional[str] = Form(None),
+    llm_model: Optional[str] = Form(None),
+    embed_provider: Optional[str] = Form(None),
+    embed_model: Optional[str] = Form(None),
+):
+    def apply():
+        global history_scope
+        res = engine.configure_models(
+            llm_provider=llm_provider,
+            llm_model=llm_model,
+            embed_provider=embed_provider,
+            embed_model=embed_model,
+        )
+        if res.get("index_reset"):
+            history_scope = uuid4().hex
+        return {"status": "configured", **res}
+
+    return run_operation(apply)
 
 
 def acquire_operation():
@@ -64,6 +102,8 @@ def acquire_operation():
 
 
 def public_error(error):
+    if isinstance(error, ValueError) and not isinstance(error, PDFIndexError):
+        return 422, str(error)
     if isinstance(error, UploadError):
         return error.status_code, str(error)
     if isinstance(error, PDFIndexError):
@@ -71,11 +111,13 @@ def public_error(error):
     if isinstance(error, PdfReadError):
         return 422, "This PDF could not be read. Try exporting a fresh copy."
     if isinstance(error, AuthenticationError):
-        return 502, "OpenAI did not accept the API key. Check your .env and restart the server."
+        return 502, "Provider rejected the API key. Check your .env configuration and try again."
+    if isinstance(error, NotFoundError):
+        return 404, "Selected model was not found on the provider. For Ollama, run 'ollama pull <model>' first."
     if isinstance(error, RateLimitError):
-        return 503, "OpenAI is rate-limiting requests or the account is out of quota. Check billing or try again later."
+        return 503, "Provider is rate-limiting requests or out of quota. Try again later or switch to a local Ollama model."
     if isinstance(error, APIConnectionError):
-        return 503, "Could not reach OpenAI. Check your network and try again."
+        return 503, "Could not reach the AI provider. If using Ollama, ensure 'ollama serve' is running."
     log.error("Workspace operation failed: %s", type(error).__name__)
     return 500, "The workspace could not complete the request. Check the server log and try again."
 
@@ -145,10 +187,21 @@ def validate_query(query):
     return stripped
 
 
-def answer(query, session_id, callback=None):
+def answer(
+    query,
+    session_id,
+    callback=None,
+    llm_provider: Optional[str] = None,
+    llm_model: Optional[str] = None,
+):
     scoped_id = f"{history_scope}:{session_id}"
     history = memory.get_formatted_history(scoped_id)
-    result = engine.query(query, chat_history=history, callback=callback)
+    kwargs = {"chat_history": history, "callback": callback}
+    if llm_provider:
+        kwargs["llm_provider"] = llm_provider
+    if llm_model:
+        kwargs["llm_model"] = llm_model
+    result = engine.query(query, **kwargs)
     if result.get("citations"):
         try:
             memory.add_turn(scoped_id, query, result["answer"])
@@ -182,9 +235,14 @@ def upload_standard(file: UploadFile = File(...)):
 
 
 @app.post("/ask")
-def ask_standard(query: str = Form(...), session_id: str = Form("default", max_length=128)):
+def ask_standard(
+    query: str = Form(...),
+    session_id: str = Form("default", max_length=128),
+    llm_provider: Optional[str] = Form(None),
+    llm_model: Optional[str] = Form(None),
+):
     query = validate_query(query)
-    return run_operation(lambda: answer(query, session_id))
+    return run_operation(lambda: answer(query, session_id, None, llm_provider, llm_model))
 
 
 @app.post("/stream/upload")
@@ -209,10 +267,15 @@ def stream_upload(file: UploadFile = File(...)):
 
 
 @app.post("/stream/ask")
-def stream_ask(query: str = Form(...), session_id: str = Form("default", max_length=128)):
+def stream_ask(
+    query: str = Form(...),
+    session_id: str = Form("default", max_length=128),
+    llm_provider: Optional[str] = Form(None),
+    llm_model: Optional[str] = Form(None),
+):
     query = validate_query(query)
     return stream_operation(
-        lambda callback: answer(query, session_id, callback),
+        lambda callback: answer(query, session_id, callback, llm_provider, llm_model),
         "FINAL_ANSWER",
         fallback={"answer": "No answer was generated.", "citations": []},
     )
