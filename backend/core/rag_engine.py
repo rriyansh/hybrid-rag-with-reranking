@@ -29,6 +29,14 @@ class PDFIndexError(ValueError):
     """A readable error for a PDF that cannot be indexed."""
 
 
+def _safe_int(val) -> Optional[int]:
+    return val if isinstance(val, int) and not isinstance(val, bool) else None
+
+
+def _safe_str(val, default: str) -> str:
+    return val if isinstance(val, str) else default
+
+
 class HybridRAGEngine:
     def __init__(
         self,
@@ -61,20 +69,18 @@ class HybridRAGEngine:
 
         self.storage_mode = "memory"
         self.storage_dir = Path(storage_path) if storage_path and storage_path != ":memory:" else None
+        self.meta_file = (self.storage_dir / "corpus_state.json") if self.storage_dir else None
         if self.storage_dir:
             try:
                 self.storage_dir.mkdir(parents=True, exist_ok=True)
                 self.qdrant = QdrantClient(path=str(self.storage_dir / "qdrant"))
-                self.meta_file = self.storage_dir / "corpus_state.json"
                 self.storage_mode = "disk"
             except Exception as exc:
                 log.warning("Disk Qdrant unavailable (%s); swapping to :memory: mode.", exc)
                 self.qdrant = QdrantClient(":memory:")
-                self.meta_file = None
                 self.storage_mode = "memory"
         else:
             self.qdrant = QdrantClient(":memory:")
-            self.meta_file = None
 
         self.collection_name = "enterprise_docs"
         self.vector_dimension: Optional[int] = None
@@ -89,7 +95,6 @@ class HybridRAGEngine:
             self._init_collection(VECTOR_DIMENSION, lock_dimension=False)
 
     def close(self) -> None:
-        """Idempotently closes Qdrant and HTTP clients during app/test shutdown."""
         if getattr(self, "_closed", False):
             return
         self._closed = True
@@ -179,15 +184,15 @@ class HybridRAGEngine:
     def get_model_config(self) -> Dict:
         reranker = getattr(self, "reranker", None)
         return {
-            "chat_provider": getattr(self, "chat_provider", "ollama"),
-            "llm_model": getattr(self, "llm_model", "llama3.2"),
+            "chat_provider": _safe_str(getattr(self, "chat_provider", "ollama"), "ollama"),
+            "llm_model": _safe_str(getattr(self, "llm_model", "llama3.2"), "llama3.2"),
             "chat_base_url": getattr(self, "chat_base_url", None),
-            "embedding_provider": getattr(self, "embedding_provider", "ollama"),
-            "embedding_model": getattr(self, "embedding_model", "nomic-embed-text"),
+            "embedding_provider": _safe_str(getattr(self, "embedding_provider", "ollama"), "ollama"),
+            "embedding_model": _safe_str(getattr(self, "embedding_model", "nomic-embed-text"), "nomic-embed-text"),
             "embedding_base_url": getattr(self, "embedding_base_url", None),
-            "vector_dimension": getattr(self, "vector_dimension", None),
-            "reranker_backend": getattr(reranker, "active_backend", "custom"),
-            "storage_mode": getattr(self, "storage_mode", "memory"),
+            "vector_dimension": _safe_int(getattr(self, "vector_dimension", None)),
+            "reranker_backend": _safe_str(getattr(reranker, "active_backend", None), "custom"),
+            "storage_mode": _safe_str(getattr(self, "storage_mode", None), "memory"),
         }
 
     def _init_collection(self, dimension: int, lock_dimension: bool = True):
@@ -205,8 +210,10 @@ class HybridRAGEngine:
     def _save_state(self):
         if not getattr(self, "meta_file", None):
             return
+        self.meta_file.parent.mkdir(parents=True, exist_ok=True)
         payload = {
             "chunks_store": self.chunks_store,
+            "chunk_vectors": {str(k): v for k, v in getattr(self, "chunk_vectors", {}).items()},
             "indexed_files": self.indexed_files,
             "vector_dimension": self.vector_dimension,
             "chat_provider": self.chat_provider,
@@ -241,8 +248,25 @@ class HybridRAGEngine:
             dim = data.get("vector_dimension")
             if not isinstance(chunks, list) or not isinstance(files, list) or not chunks:
                 return False
-            if not isinstance(dim, int) or dim < 1 or not self.qdrant.collection_exists(self.collection_name):
+            if not isinstance(dim, int) or dim < 1:
                 return False
+
+            raw_vecs = data.get("chunk_vectors") or {}
+            restored_vecs: Dict[int, List[float]] = {}
+            if isinstance(raw_vecs, dict):
+                for k, v in raw_vecs.items():
+                    if isinstance(v, list):
+                        restored_vecs[int(k)] = v
+
+            if self.storage_mode == "memory" or not self.qdrant.collection_exists(self.collection_name):
+                self._init_collection(dim, lock_dimension=True)
+                points = []
+                for chunk in chunks:
+                    vec = restored_vecs.get(chunk["id"]) or local_hash_embed([chunk["text"]], dim=dim)[0]
+                    restored_vecs[chunk["id"]] = vec
+                    points.append(PointStruct(id=chunk["id"], vector=vec, payload=chunk))
+                if points:
+                    self.qdrant.upsert(collection_name=self.collection_name, points=points)
 
             saved_embed_provider = data.get("embedding_provider")
             saved_embed_model = data.get("embedding_model")
@@ -263,6 +287,7 @@ class HybridRAGEngine:
                 self.llm = self._safe_build_client(saved_chat_provider, saved_llm_model, saved_chat_url)
 
             self.chunks_store = chunks
+            self.chunk_vectors = restored_vecs
             self.indexed_files = files
             self.vector_dimension = dim
             self.bm25 = build_keyword_index(chunk["text"] for chunk in chunks)
@@ -290,7 +315,6 @@ class HybridRAGEngine:
         return len(text.split())
 
     def _get_embeddings(self, texts: List[str]) -> List[List[float]]:
-        """Generates ordered embeddings using the configured embed_client (or offline fallback)."""
         if getattr(self, "embedding_provider", None) == "local-fallback":
             dim = getattr(self, "vector_dimension", None) or VECTOR_DIMENSION
             vecs = local_hash_embed(texts, dim=dim)
@@ -316,12 +340,10 @@ class HybridRAGEngine:
     def _embed_with_failover(
         self, texts: List[str], callback: Optional[Callable] = None
     ) -> Tuple[List[List[float]], str, str, bool]:
-        """Uses primary _get_embeddings first; swaps via registry only if primary fails."""
         primary_prov = getattr(self, "embedding_provider", "custom")
         primary_mod = getattr(self, "embedding_model", "default")
         registry = getattr(self, "registry", None)
 
-        # Fast path: works on both full engines and bare __new__ test instances without registry
         if getattr(self, "embed_client", None) is not None or primary_prov == "local-fallback":
             try:
                 vecs = self._get_embeddings(texts)
@@ -336,7 +358,7 @@ class HybridRAGEngine:
             last_error = None
 
         candidates = registry.build_failover_chain("embedding", primary_prov, primary_mod)
-        for idx, (prov, mod) in enumerate(candidates):
+        for prov, mod in candidates:
             if prov == primary_prov and mod == primary_mod:
                 continue
             try:
@@ -380,7 +402,6 @@ class HybridRAGEngine:
     def _chat_with_failover(
         self, messages: List[Dict[str, str]], top_chunks: List[Dict], callback: Optional[Callable] = None
     ) -> Tuple[str, str, Optional[int], Optional[int], bool]:
-        """Uses primary self.llm first; swaps via registry only if primary fails."""
         primary_prov = getattr(self, "chat_provider", "custom")
         primary_mod = getattr(self, "llm_model", "default")
         registry = getattr(self, "registry", None)
@@ -392,8 +413,9 @@ class HybridRAGEngine:
                 text = (resp.choices[0].message.content or "").strip()
                 if not text:
                     raise RuntimeError("Empty completion returned.")
-                comp_tok = resp.usage.completion_tokens if getattr(resp, "usage", None) else None
-                tot_tok = resp.usage.total_tokens if getattr(resp, "usage", None) else None
+                usage = getattr(resp, "usage", None)
+                comp_tok = _safe_int(getattr(usage, "completion_tokens", None)) if usage is not None else None
+                tot_tok = _safe_int(getattr(usage, "total_tokens", None)) if usage is not None else None
                 return text, f"{primary_prov}/{primary_mod}", comp_tok, tot_tok, False
             except Exception as exc:
                 if registry is None:
@@ -447,8 +469,9 @@ class HybridRAGEngine:
                         "swapped_to": f"{prov}/{mod}",
                         "reason": str(last_error or "Primary LLM unavailable"),
                     })
-                comp_tok = resp.usage.completion_tokens if getattr(resp, "usage", None) else None
-                tot_tok = resp.usage.total_tokens if getattr(resp, "usage", None) else None
+                usage = getattr(resp, "usage", None)
+                comp_tok = _safe_int(getattr(usage, "completion_tokens", None)) if usage is not None else None
+                tot_tok = _safe_int(getattr(usage, "total_tokens", None)) if usage is not None else None
                 return text, f"{prov}/{mod}", comp_tok, tot_tok, swapped
             except Exception as exc:
                 last_error = exc
@@ -571,8 +594,8 @@ class HybridRAGEngine:
         if user_query.strip().lower().rstrip("!?.") in greetings:
             msg = "Hello! Upload and index a PDF document on the left to start querying."
             if self.chunks_store:
-                chat_prov = getattr(self, "chat_provider", "llm")
-                llm_mod = getattr(self, "llm_model", "default")
+                chat_prov = _safe_str(getattr(self, "chat_provider", "llm"), "llm")
+                llm_mod = _safe_str(getattr(self, "llm_model", "default"), "default")
                 msg = (
                     f"Hello! {len(self.chunks_store)} chunks across {len(self.indexed_files)} file(s) "
                     f"are indexed and ready ({chat_prov}:{llm_mod}). Ask your question."
@@ -645,10 +668,9 @@ class HybridRAGEngine:
             "bm25_count": len(sparse_results),
             "unique_merged": len(candidates),
             "duration_ms": ret_ms,
-            "query_vector_sample": [round(x, 4) for x in query_vec[:12]],
+            "query_vector_sample": [round(float(x), 4) for x in query_vec[:12]],
         })
 
-        # Explicit early return before reranking or LLM generation when zero candidates match
         if not candidates:
             self._emit(callback, "COMPLETED", {
                 "mode": "no_evidence",
@@ -685,7 +707,7 @@ class HybridRAGEngine:
 
         top_chunks = [item["meta"] for item in reranked]
         top_ids = {c["id"] for c in top_chunks}
-        reranker_label = getattr(reranker, "active_backend", "custom")
+        reranker_label = _safe_str(getattr(reranker, "active_backend", None), "custom")
         self._emit(callback, "RERANKING_DONE", {
             "duration_ms": rerank_ms,
             "reranker_backend": reranker_label,
@@ -695,7 +717,7 @@ class HybridRAGEngine:
                     "source": item["meta"]["source"],
                     "page": item["meta"]["page"],
                     "score": round(float(item["score"]), 4),
-                    "tokens": item["meta"].get("tokens", 0),
+                    "tokens": _safe_int(item["meta"].get("tokens")) or 0,
                     "snippet": item["meta"]["text"][:130] + ("..." if len(item["meta"]["text"]) > 130 else ""),
                 }
                 for item in reranked
@@ -734,8 +756,8 @@ class HybridRAGEngine:
         prompt_tokens = self.count_tokens(system_prompt + user_prompt)
         self._emit(callback, "LLM_GENERATING", {
             "prompt_tokens": prompt_tokens,
-            "provider": getattr(self, "chat_provider", "custom"),
-            "model": getattr(self, "llm_model", "default"),
+            "provider": _safe_str(getattr(self, "chat_provider", "custom"), "custom"),
+            "model": _safe_str(getattr(self, "llm_model", "default"), "default"),
         })
 
         t_llm = time.perf_counter()
