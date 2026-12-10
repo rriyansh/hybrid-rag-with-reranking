@@ -1,5 +1,6 @@
 """FastAPI server with multi-model discovery, runtime switching, and SSE pipelines."""
 from contextlib import asynccontextmanager
+import inspect
 import json
 import logging
 import os
@@ -19,12 +20,12 @@ from pypdf.errors import PdfReadError
 try:
     from .core.memory import ConversationMemory
     from .core.providers import ProviderRegistry
-    from .core.rag_engine import HybridRAGEngine, PDFIndexError
+    from .core.rag_engine import HybridRAGEngine, MAX_CHUNKS_PER_PDF, MAX_PAGES_PER_PDF, PDFIndexError
     from .core.uploads import MAX_PDF_BYTES, UploadError, staged_pdf
 except ImportError:
     from core.memory import ConversationMemory
     from core.providers import ProviderRegistry
-    from core.rag_engine import HybridRAGEngine, PDFIndexError
+    from core.rag_engine import HybridRAGEngine, MAX_CHUNKS_PER_PDF, MAX_PAGES_PER_PDF, PDFIndexError
     from core.uploads import MAX_PDF_BYTES, UploadError, staged_pdf
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -147,6 +148,12 @@ def get_status():
         "reranker_backend": raw_backend if isinstance(raw_backend, str) else "custom",
         "storage_mode": raw_storage if isinstance(raw_storage, str) else "memory",
         "busy": operation.locked(),
+        "sources": list(getattr(engine, "source_records", [])),
+        "limits": {
+            "max_pdf_bytes": MAX_PDF_BYTES,
+            "max_pages_per_pdf": MAX_PAGES_PER_PDF,
+            "max_chunks_per_pdf": MAX_CHUNKS_PER_PDF,
+        },
     })
 
 
@@ -287,13 +294,50 @@ def reset_system(session_id: str = Form("default", max_length=128)):
     return run_operation(reset)
 
 
+def invoke_ingest(path, callback=None):
+    sha256 = getattr(path, "sha256", None)
+    fn = engine.ingest_pdf
+    side_effect = getattr(fn, "side_effect", None)
+    target = side_effect if callable(side_effect) else fn
+    try:
+        params = inspect.signature(target).parameters
+        supports_hash = "content_sha256" in params or any(
+            param.kind == inspect.Parameter.VAR_KEYWORD for param in params.values()
+        )
+    except (TypeError, ValueError):
+        supports_hash = False
+
+    if supports_hash and sha256:
+        if callback is not None:
+            return fn(str(path), callback=callback, content_sha256=sha256)
+        return fn(str(path), content_sha256=sha256)
+    if callback is not None:
+        return fn(str(path), callback=callback)
+    return fn(str(path))
+
+
 @app.post("/upload")
 def upload_standard(file: UploadFile = File(...)):
     source = stage_upload(file)
 
     def index():
         with source as path:
-            engine.ingest_pdf(str(path))
+            outcome = invoke_ingest(path)
+            if isinstance(outcome, dict) and outcome.get("status") == "skipped":
+                return {
+                    "status": "skipped",
+                    "reason": outcome.get("reason", "duplicate_content"),
+                    "file": outcome.get("file", path.name),
+                    "duplicate_of": outcome.get("duplicate_of"),
+                    "sha256": outcome.get("sha256") or getattr(path, "sha256", None),
+                }
+            if isinstance(outcome, dict) and outcome.get("source"):
+                result = {"status": "indexed", "file": outcome["source"]}
+                if outcome.get("source_id"):
+                    result["source_id"] = outcome["source_id"]
+                if outcome.get("sha256"):
+                    result["sha256"] = outcome["sha256"]
+                return result
             return {"status": "indexed", "file": path.name}
 
     return run_operation(index)
@@ -315,7 +359,9 @@ def stream_upload(file: UploadFile = File(...)):
 
     def index(callback):
         try:
-            engine.ingest_pdf(str(path), callback=callback)
+            outcome = invoke_ingest(path, callback=callback)
+            if isinstance(outcome, dict):
+                return outcome
         finally:
             source.__exit__(None, None, None)
 
