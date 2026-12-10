@@ -312,9 +312,7 @@ class HybridRAGEngine:
         tokenizer = getattr(self, "tokenizer", None)
         if tokenizer is not None:
             return len(tokenizer.encode_ordinary(text))
-        return len(text.split())
-
-    def _get_embeddings(self, texts: List[str]) -> List[List[float]]:
+      def _get_embeddings(self, texts: List[str]) -> List[List[float]]:
         if getattr(self, "embedding_provider", None) == "local-fallback":
             dim = getattr(self, "vector_dimension", None) or VECTOR_DIMENSION
             vecs = local_hash_embed(texts, dim=dim)
@@ -322,7 +320,7 @@ class HybridRAGEngine:
                 self._init_collection(len(vecs[0]), lock_dimension=True)
             return vecs
 
-        embed_client = getattr(self, "embed_client", None)
+        embed_client = getattr(self, "embed_client", None) or getattr(self, "llm", None)
         if embed_client is None:
             raise RuntimeError("Embedding client is not initialized.")
 
@@ -344,18 +342,13 @@ class HybridRAGEngine:
         primary_mod = getattr(self, "embedding_model", "default")
         registry = getattr(self, "registry", None)
 
-        if getattr(self, "embed_client", None) is not None or primary_prov == "local-fallback":
-            try:
-                vecs = self._get_embeddings(texts)
-                return vecs, primary_prov, primary_mod, False
-            except Exception as exc:
-                if registry is None:
-                    raise
-                last_error: Optional[Exception] = exc
-        else:
+        try:
+            vecs = self._get_embeddings(texts)
+            return vecs, primary_prov, primary_mod, False
+        except Exception as exc:
             if registry is None:
-                raise RuntimeError("No embedding client or provider registry configured.")
-            last_error = None
+                raise
+            last_error: Optional[Exception] = exc
 
         candidates = registry.build_failover_chain("embedding", primary_prov, primary_mod)
         for prov, mod in candidates:
