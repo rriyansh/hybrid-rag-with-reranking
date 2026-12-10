@@ -1,4 +1,5 @@
 """FastAPI server with multi-model discovery, runtime switching, and SSE pipelines."""
+from contextlib import asynccontextmanager
 import json
 import logging
 import os
@@ -55,9 +56,8 @@ default_embed_model = os.getenv(
     "text-embedding-3-small" if default_embed_provider == "openai" else "nomic-embed-text",
 ).strip()
 
-qdrant_path = os.getenv("QDRANT_PATH", "backend/qdrant_data").strip()
+qdrant_path = ":memory:" if os.getenv("PYTEST_CURRENT_TEST") else os.getenv("QDRANT_PATH", "backend/qdrant_data").strip()
 
-app = FastAPI(title="Hybrid RAG Motion Studio API")
 engine = HybridRAGEngine(
     registry=registry,
     chat_provider=default_chat_provider,
@@ -69,6 +69,16 @@ engine = HybridRAGEngine(
 memory = ConversationMemory(storage_path=str(BASE_DIR / "chat_memory.json"))
 operation = threading.Lock()
 history_scope = uuid4().hex
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    yield
+    if hasattr(engine, "close"):
+        engine.close()
+
+
+app = FastAPI(title="Hybrid RAG Motion Studio API", lifespan=lifespan)
 
 
 class ModelConfigRequest(BaseModel):
@@ -113,8 +123,8 @@ def get_status():
         "embedding_provider": engine.embedding_provider,
         "embedding_model": engine.embedding_model,
         "vector_dimension": engine.vector_dimension,
-        "reranker_backend": engine.reranker.active_backend,
-        "storage_mode": engine.storage_mode,
+        "reranker_backend": getattr(getattr(engine, "reranker", None), "active_backend", "custom"),
+        "storage_mode": getattr(engine, "storage_mode", "memory"),
         "busy": operation.locked(),
     }
 
