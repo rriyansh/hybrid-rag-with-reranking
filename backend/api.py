@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from openai import APIConnectionError, APIStatusError, AuthenticationError, NotFoundError, RateLimitError
 from pydantic import BaseModel, Field
 from pypdf.errors import PdfReadError
@@ -81,6 +81,11 @@ class ModelConfigRequest(BaseModel):
     force_reset: bool = False
 
 
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon():
+    return Response(status_code=204)
+
+
 @app.get("/")
 def serve_ui():
     if FRONTEND_PATH.is_file():
@@ -108,6 +113,8 @@ def get_status():
         "embedding_provider": engine.embedding_provider,
         "embedding_model": engine.embedding_model,
         "vector_dimension": engine.vector_dimension,
+        "reranker_backend": engine.reranker.active_backend,
+        "storage_mode": engine.storage_mode,
         "busy": operation.locked(),
     }
 
@@ -149,13 +156,13 @@ def public_error(error):
     if isinstance(error, AuthenticationError):
         return 502, "The provider rejected the API key. Check your .env or switch to local Ollama."
     if isinstance(error, NotFoundError):
-        return 422, "Model not found on provider. Run 'ollama pull <model>' in Terminal or choose an installed model."
+        return 422, "Model not found on provider. Run 'ollama pull <model>' or choose an installed model."
     if isinstance(error, RateLimitError):
-        return 503, "Provider rate limit or quota exceeded. Switch to local Ollama."
+        return 503, "Provider rate limit exceeded. Switch to local Ollama."
     if isinstance(error, APIConnectionError):
-        return 503, "Cannot reach AI provider. Start Ollama ('ollama serve' or open Ollama.app) and try again."
+        return 503, "Cannot reach AI provider. Start Ollama and try again."
     if isinstance(error, APIStatusError):
-        return 502, f"Model provider returned HTTP {error.status_code}. Verify the model supports this operation."
+        return 502, f"Model provider returned HTTP {error.status_code}."
     log.error("Workspace operation failed: %s", type(error).__name__)
     return 500, "The workspace could not complete the request. Check the server log and try again."
 
