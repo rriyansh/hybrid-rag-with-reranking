@@ -7,3 +7,6 @@ __pycache__/
 backend/temp_uploads/
 backend/chat_memory.json
 .DS_Store
+
+backend/qdrant_data/
+backend/chat_memory.json
