@@ -1,4 +1,4 @@
-
+"""Multi-model Hybrid RAG Engine (Qdrant + BM25 + FlashRank) with live SSE telemetry & disk persistence."""
 import json
 import os
 from pathlib import Path
@@ -31,10 +31,10 @@ class HybridRAGEngine:
         self,
         api_key: str = "",
         registry: Optional[ProviderRegistry] = None,
-        chat_provider: str = "openai",
-        llm_model: str = "gpt-4o-mini",
-        embedding_provider: str = "openai",
-        embedding_model: str = "text-embedding-3-small",
+        chat_provider: str = "ollama",
+        llm_model: str = "llama3.2",
+        embedding_provider: str = "ollama",
+        embedding_model: str = "nomic-embed-text",
         storage_path: Optional[str] = None,
     ):
         if registry is None:
@@ -87,7 +87,7 @@ class HybridRAGEngine:
             custom_base_url=custom_base_url,
             custom_api_key=custom_api_key,
         )
-        timeout = 90.0 if endpoint.is_local else 45.0
+        timeout = 180.0 if endpoint.is_local else 45.0
         return self.registry.create_client(endpoint, timeout=timeout)
 
     def configure_models(
@@ -120,7 +120,7 @@ class HybridRAGEngine:
 
         if embedding_changed and self.chunks_store and not force_reset:
             raise PDFIndexError(
-                "Reset the index before switching the embedding model so vector spaces stay consistent."
+                "Reset the index before switching the embedding model so vector dimensions stay consistent."
             )
 
         new_llm_client = self._build_client(next_chat_provider, next_llm_model, next_chat_url)
@@ -145,13 +145,13 @@ class HybridRAGEngine:
 
     def get_model_config(self) -> Dict:
         return {
-            "chat_provider": getattr(self, "chat_provider", "openai"),
-            "llm_model": getattr(self, "llm_model", "gpt-4o-mini"),
-            "chat_base_url": getattr(self, "chat_base_url", None),
-            "embedding_provider": getattr(self, "embedding_provider", "openai"),
-            "embedding_model": getattr(self, "embedding_model", "text-embedding-3-small"),
-            "embedding_base_url": getattr(self, "embedding_base_url", None),
-            "vector_dimension": getattr(self, "vector_dimension", None),
+            "chat_provider": self.chat_provider,
+            "llm_model": self.llm_model,
+            "chat_base_url": self.chat_base_url,
+            "embedding_provider": self.embedding_provider,
+            "embedding_model": self.embedding_model,
+            "embedding_base_url": self.embedding_base_url,
+            "vector_dimension": self.vector_dimension,
         }
 
     def _init_collection(self, dimension: int, lock_dimension: bool = True):
@@ -164,8 +164,7 @@ class HybridRAGEngine:
         self.vector_dimension = dimension if lock_dimension else None
 
     def _save_state(self):
-        meta_file = getattr(self, "meta_file", None)
-        if not meta_file:
+        if not self.meta_file:
             return
         payload = {
             "chunks_store": self.chunks_store,
@@ -182,13 +181,13 @@ class HybridRAGEngine:
         try:
             with NamedTemporaryFile(
                 mode="w", encoding="utf-8", prefix=".corpus-state-",
-                dir=meta_file.parent, delete=False,
+                dir=self.meta_file.parent, delete=False,
             ) as out:
                 temporary = Path(out.name)
                 json.dump(payload, out, ensure_ascii=False)
                 out.flush()
                 os.fsync(out.fileno())
-            temporary.replace(meta_file)
+            temporary.replace(self.meta_file)
         finally:
             if temporary:
                 temporary.unlink(missing_ok=True)
@@ -245,7 +244,7 @@ class HybridRAGEngine:
         self.chunks_store = []
         self.indexed_files = []
         self.bm25 = None
-        if getattr(self, "meta_file", None):
+        if self.meta_file:
             self.meta_file.unlink(missing_ok=True)
 
     def _emit(self, callback: Optional[Callable], step: str, data: dict):
@@ -256,8 +255,7 @@ class HybridRAGEngine:
         return len(self.tokenizer.encode_ordinary(text))
 
     def _get_embeddings(self, texts: List[str]) -> List[List[float]]:
-        client = getattr(self, "embed_client", None) or self.llm
-        response = client.embeddings.create(
+        response = self.embed_client.embeddings.create(
             input=texts,
             model=self.embedding_model,
         )
@@ -268,13 +266,10 @@ class HybridRAGEngine:
             raise RuntimeError("Embedding response returned an empty vector.")
 
         first_dim = len(items[0].embedding)
-        expected_dim = getattr(self, "vector_dimension", VECTOR_DIMENSION)
-
-        if expected_dim is None:
+        if self.vector_dimension is None:
             self._init_collection(first_dim, lock_dimension=True)
-            expected_dim = first_dim
 
-        if any(len(item.embedding) != expected_dim for item in items):
+        if any(len(item.embedding) != self.vector_dimension for item in items):
             raise RuntimeError("Embedding response used an unexpected vector dimension.")
         return [item.embedding for item in items]
 
@@ -319,8 +314,9 @@ class HybridRAGEngine:
                 self._emit(callback, "CHUNKING", {
                     "chunk_id": chunk_data["id"],
                     "page": page_num,
+                    "total_pages": len(reader.pages),
                     "tokens": chunk_data["tokens"],
-                    "preview": chunk_text[:85] + "...",
+                    "preview": chunk_text[:100] + ("..." if len(chunk_text) > 100 else ""),
                 })
 
         chunk_ms = round((time.perf_counter() - t0) * 1000, 1)
@@ -332,6 +328,7 @@ class HybridRAGEngine:
         t2 = time.perf_counter()
         keyword_index = build_keyword_index(chunk["text"] for chunk in combined_chunks)
         bm25_ms = round((time.perf_counter() - t2) * 1000, 1)
+
         t1 = time.perf_counter()
         vectors = []
         for start in range(0, len(new_chunks), 64):
@@ -347,7 +344,7 @@ class HybridRAGEngine:
 
         self._emit(callback, "EMBEDDING_DONE", {
             "chunks_embedded": len(new_chunks),
-            "provider": getattr(self, "embedding_provider", "openai"),
+            "provider": self.embedding_provider,
             "model": self.embedding_model,
             "vector_dim": active_dim,
             "duration_ms": embed_ms,
@@ -377,7 +374,7 @@ class HybridRAGEngine:
             if self.chunks_store:
                 msg = (
                     f"Hello! {len(self.chunks_store)} chunks across {len(self.indexed_files)} file(s) "
-                    f"are indexed and ready ({getattr(self, 'chat_provider', 'openai')}:{self.llm_model}). Ask your question."
+                    f"are indexed and ready ({self.chat_provider}:{self.llm_model}). Ask your question."
                 )
             self._emit(callback, "COMPLETED", {"mode": "greeting", "total_tokens": 0, "total_ms": 0})
             return {"answer": msg, "citations": [], "tokens": {"prompt": 0, "completion": 0, "total": 0}}
@@ -385,7 +382,7 @@ class HybridRAGEngine:
         if not self.chunks_store:
             self._emit(callback, "ERROR", {"message": "No documents indexed yet."})
             return {
-                "answer": "No documents are indexed yet. Upload a PDF and click 'Index queue' first.",
+                "answer": "No documents are indexed yet. Upload a PDF and click 'Index Queue' first.",
                 "citations": [],
             }
 
@@ -447,10 +444,12 @@ class HybridRAGEngine:
         t_rerank = time.perf_counter()
         passages = [{"id": c["id"], "text": c["text"], "meta": c} for c in candidates]
         rerank_req = RerankRequest(query=standalone_query, passages=passages)
-        reranked = self.reranker.rerank(rerank_req)[:3] if passages else []
+        all_reranked = self.reranker.rerank(rerank_req) if passages else []
+        reranked = all_reranked[:3]
         rerank_ms = round((time.perf_counter() - t_rerank) * 1000, 1)
 
         top_chunks = [item["meta"] for item in reranked]
+        top_ids = {c["id"] for c in top_chunks}
         self._emit(callback, "RERANKING_DONE", {
             "duration_ms": rerank_ms,
             "top_chunks": [
@@ -460,8 +459,25 @@ class HybridRAGEngine:
                     "page": item["meta"]["page"],
                     "score": round(float(item["score"]), 4),
                     "tokens": item["meta"]["tokens"],
+                    "snippet": item["meta"]["text"][:130] + ("..." if len(item["meta"]["text"]) > 130 else ""),
                 }
                 for item in reranked
+            ],
+            "all_candidates": [
+                {
+                    "id": item["meta"]["id"],
+                    "source": item["meta"]["source"],
+                    "page": item["meta"]["page"],
+                    "score": round(float(item["score"]), 4),
+                    "selected": item["meta"]["id"] in top_ids,
+                    "channel": (
+                        "hybrid"
+                        if item["meta"]["id"] in dense_results and item["meta"]["id"] in sparse_results
+                        else ("dense" if item["meta"]["id"] in dense_results else "bm25")
+                    ),
+                    "snippet": item["meta"]["text"][:110] + ("..." if len(item["meta"]["text"]) > 110 else ""),
+                }
+                for item in all_reranked[:6]
             ],
         })
 
@@ -492,7 +508,7 @@ class HybridRAGEngine:
         prompt_tokens = self.count_tokens(system_prompt + user_prompt)
         self._emit(callback, "LLM_GENERATING", {
             "prompt_tokens": prompt_tokens,
-            "provider": getattr(self, "chat_provider", "openai"),
+            "provider": self.chat_provider,
             "model": self.llm_model,
         })
 
@@ -525,7 +541,7 @@ class HybridRAGEngine:
         return {
             "answer": answer,
             "citations": [{"page": page, "source": source} for source, page in citations],
-            "model_used": f"{getattr(self, 'chat_provider', 'openai')}/{self.llm_model}",
+            "model_used": f"{self.chat_provider}/{self.llm_model}",
             "tokens": {
                 "prompt": prompt_tokens,
                 "completion": completion_tokens,
