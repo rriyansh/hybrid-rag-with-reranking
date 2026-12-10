@@ -71,6 +71,24 @@ operation = threading.Lock()
 history_scope = uuid4().hex
 
 
+def _json_safe(value, _seen=None):
+    """Prevents MagicMock or circular references from triggering jsonable_encoder RecursionError."""
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    if _seen is None:
+        _seen = set()
+    obj_id = id(value)
+    if obj_id in _seen:
+        return None
+    if isinstance(value, dict):
+        _seen.add(obj_id)
+        return {str(k): _json_safe(v, _seen) for k, v in value.items()}
+    if isinstance(value, (list, tuple, set)):
+        _seen.add(obj_id)
+        return [_json_safe(v, _seen) for v in value]
+    return str(value)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     yield
@@ -106,16 +124,19 @@ def serve_ui():
 @app.get("/models")
 def list_models():
     catalog = registry.discover_catalog()
-    return {
+    return _json_safe({
         **catalog,
         "active": engine.get_model_config(),
         "embedding_locked": len(engine.chunks_store) > 0,
-    }
+    })
 
 
 @app.get("/status")
 def get_status():
-    return {
+    reranker = getattr(engine, "reranker", None)
+    raw_backend = getattr(reranker, "active_backend", None)
+    raw_storage = getattr(engine, "storage_mode", None)
+    return _json_safe({
         "indexed_files": list(engine.indexed_files),
         "total_chunks": len(engine.chunks_store),
         "chat_provider": engine.chat_provider,
@@ -123,10 +144,10 @@ def get_status():
         "embedding_provider": engine.embedding_provider,
         "embedding_model": engine.embedding_model,
         "vector_dimension": engine.vector_dimension,
-        "reranker_backend": getattr(getattr(engine, "reranker", None), "active_backend", "custom"),
-        "storage_mode": getattr(engine, "storage_mode", "memory"),
+        "reranker_backend": raw_backend if isinstance(raw_backend, str) else "custom",
+        "storage_mode": raw_storage if isinstance(raw_storage, str) else "memory",
         "busy": operation.locked(),
-    }
+    })
 
 
 @app.post("/config")
@@ -180,7 +201,7 @@ def public_error(error):
 def run_operation(action):
     acquire_operation()
     try:
-        return action()
+        return _json_safe(action())
     except Exception as error:
         code, message = public_error(error)
         raise HTTPException(code, message) from error
@@ -193,7 +214,7 @@ def stream_operation(action, terminal, fallback=None):
     events = queue.Queue()
 
     def send(step, data):
-        events.put({"step": step, "data": data})
+        events.put({"step": step, "data": _json_safe(data)})
 
     def work():
         result = None
@@ -219,7 +240,7 @@ def stream_operation(action, terminal, fallback=None):
             except queue.Empty:
                 yield ": keep-alive\n\n"
                 continue
-            yield f"data: {json.dumps(event)}\n\n"
+            yield f"data: {json.dumps(_json_safe(event))}\n\n"
             if event["step"] == terminal:
                 break
 
@@ -251,7 +272,7 @@ def answer(query, session_id, callback=None):
             memory.add_turn(scoped_id, query, result["answer"])
         except OSError:
             log.warning("Could not save conversation history; returning the current answer.")
-    return result
+    return _json_safe(result)
 
 
 @app.post("/reset")
