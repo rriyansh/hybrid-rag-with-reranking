@@ -541,6 +541,74 @@
       cursor: pointer;
     }
 
+    .queue-hint {
+      flex: 1 0 100%;
+      margin: 0;
+      font-size: 11.5px;
+      color: #94a3b8;
+    }
+
+    .queue-controls {
+      flex: 1 0 100%;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+
+    .queue-summary {
+      flex: 1 0 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: #081311;
+      border: 1px solid #1f3c35;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: #cbd5e1;
+    }
+
+    .queue-progress {
+      width: 100%;
+      height: 6px;
+      border-radius: 999px;
+      overflow: hidden;
+      background: #132622;
+    }
+
+    .queue-progress-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #38bdf8, #6ee7b7);
+      transition: width 0.2s ease;
+    }
+
+    .queue-pager {
+      flex: 1 0 100%;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: #94a3b8;
+    }
+
+    .queue-pager-nav {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .queue-pager select {
+      min-height: 30px;
+      padding: 4px 8px;
+      font-size: 11.5px;
+    }
+
     .file-queue {
       flex: 1 0 100%;
       display: grid;
@@ -562,9 +630,35 @@
       font-size: 12.5px;
     }
 
-    .queue-item[data-state="error"] {
+    .queue-item[data-state="uploading"],
+    .queue-item[data-state="indexing"] {
+      border-color: #38bdf8;
+      background: #0e2230;
+    }
+
+    .queue-item[data-state="done"] {
+      border-color: rgba(16, 185, 129, 0.55);
+      background: rgba(16, 185, 129, 0.08);
+    }
+
+    .queue-item[data-state="skipped"] {
+      border-color: rgba(251, 191, 36, 0.5);
+      background: rgba(251, 191, 36, 0.08);
+    }
+
+    .queue-item[data-state="failed"] {
       background: #28181d;
-      border-color: #7c3aed;
+      border-color: #ef4444;
+    }
+
+    .state-pill {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      text-transform: uppercase;
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: #172436;
+      color: #cbd5e1;
     }
 
     .library, .diagnostics {
@@ -778,7 +872,31 @@
 
     <form class="upload-box" id="uploadForm">
       <input type="file" id="pdfFile" accept=".pdf,application/pdf" multiple />
-      <button id="uploadBtn" class="btn-primary" type="submit" disabled>Index Queue</button>
+      <div class="queue-controls">
+        <button id="uploadBtn" class="btn-primary" type="submit" disabled>Index Queue</button>
+        <button id="retryFailedBtn" class="btn-ghost" type="button" disabled>Retry Failed</button>
+        <button id="cancelQueueBtn" class="btn-ghost" type="button" hidden>Cancel Remaining</button>
+        <button id="clearFinishedBtn" class="btn-ghost" type="button" hidden>Clear Done/Skipped</button>
+      </div>
+      <p class="queue-hint">Browser queue holds up to 1,000 PDFs without pre-loading file bytes into RAM. Server checks SHA-256 duplicates; per-file limits: 20 MiB, 200 pages, 3,000 chunks.</p>
+      <div id="queueSummary" class="queue-summary" hidden>
+        <div id="queueSummaryText">0 / 0 processed</div>
+        <div class="queue-progress"><div id="queueProgressFill" class="queue-progress-fill"></div></div>
+      </div>
+      <div id="queuePager" class="queue-pager" hidden>
+        <select id="queueFilter" aria-label="Filter queue by status">
+          <option value="all">All states</option>
+          <option value="queued">Queued</option>
+          <option value="failed">Failed</option>
+          <option value="done">Done</option>
+          <option value="skipped">Skipped</option>
+        </select>
+        <div class="queue-pager-nav">
+          <button id="prevPageBtn" class="btn-ghost" type="button">Prev</button>
+          <span id="pageIndicator">Page 1 of 1</span>
+          <button id="nextPageBtn" class="btn-ghost" type="button">Next</button>
+        </div>
+      </div>
       <ul id="fileQueue" class="file-queue" hidden></ul>
     </form>
 
@@ -925,11 +1043,16 @@
   <script>
     const sessionId = globalThis.crypto?.randomUUID?.() ?? ("s_" + Math.random().toString(36).slice(2));
     const FILE_LIMIT = 20 * 1024 * 1024;
+    const MAX_QUEUE_FILES = 1000;
+    const QUEUE_PAGE_SIZE = 25;
     let isProcessing = false;
+    let activeQueueRun = false;
+    let cancelRequested = false;
     let emptyIndex = true;
     let providerCatalog = {};
-    let libraryNames = new Set();
     const queueItems = [];
+    let queuePage = 1;
+    let queueFilter = "all";
     let lastTraceEvents = [];
 
     // --- Particle Motion-Graphics Engine ---
@@ -1100,6 +1223,8 @@
         document.getElementById("ms-bm25").textContent = `${ev.data.bm25_ms} ms`;
         document.getElementById("sub-bm25").textContent = `${ev.data.total_indexed_chunks} chunks indexed`;
         ticker.textContent = `READY · ${ev.data.total_indexed_chunks} chunks in ${ev.data.total_pipeline_ms} ms`;
+      } else if (ev.step === "INDEXING_SKIPPED") {
+        ticker.textContent = `SKIPPED · Duplicate of ${ev.data.duplicate_of || "existing document"}`;
       } else if (ev.step === "HYBRID_RETRIEVAL") {
         resetVisualPipeline();
         activateNode("node-hybrid");
@@ -1296,15 +1421,21 @@
     function setBusy(busy, status = "") {
       isProcessing = busy;
       feedback.textContent = status;
-      ["applyModelsBtn", "presetOllamaBtn", "refreshModelsBtn", "chatProvider", "chatModel", "pdfFile", "resetBtn", "refreshBtn"].forEach(id => {
+      ["applyModelsBtn", "presetOllamaBtn", "refreshModelsBtn", "chatProvider", "chatModel", "resetBtn", "refreshBtn"].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.disabled = busy;
       });
+      document.getElementById("pdfFile").disabled = activeQueueRun;
       embedProviderEl.disabled = busy || !emptyIndex;
       embedModelEl.disabled = busy || !emptyIndex;
       document.getElementById("queryInput").disabled = busy || emptyIndex;
       document.getElementById("sendBtn").disabled = busy || emptyIndex;
       document.getElementById("uploadBtn").disabled = busy || !queueItems.some(i => i.state === "queued");
+      document.getElementById("retryFailedBtn").disabled = busy || !queueItems.some(i => i.state === "failed");
+      const cancelBtn = document.getElementById("cancelQueueBtn");
+      cancelBtn.hidden = !activeQueueRun;
+      cancelBtn.disabled = !activeQueueRun || cancelRequested;
+      cancelBtn.textContent = cancelRequested ? "Stopping after current…" : "Cancel Remaining";
     }
 
     function addMessage(kind, text, metaEl = null, isErr = false) {
@@ -1317,34 +1448,129 @@
       box.scrollTop = box.scrollHeight;
     }
 
+    function getFilteredQueue() {
+      if (queueFilter === "all") return queueItems;
+      return queueItems.filter(item => item.state === queueFilter);
+    }
+
     function renderQueue() {
       const list = document.getElementById("fileQueue");
+      const summary = document.getElementById("queueSummary");
+      const pager = document.getElementById("queuePager");
+      const clearBtn = document.getElementById("clearFinishedBtn");
+      const total = queueItems.length;
+
+      if (!total) {
+        list.replaceChildren();
+        list.hidden = true;
+        summary.hidden = true;
+        pager.hidden = true;
+        clearBtn.hidden = true;
+        document.getElementById("uploadBtn").disabled = true;
+        document.getElementById("retryFailedBtn").disabled = true;
+        return;
+      }
+
+      let doneCount = 0;
+      let skippedCount = 0;
+      let failedCount = 0;
+      let queuedCount = 0;
+      for (const item of queueItems) {
+        if (item.state === "done") doneCount++;
+        else if (item.state === "skipped") skippedCount++;
+        else if (item.state === "failed") failedCount++;
+        else if (item.state === "queued") queuedCount++;
+      }
+      const finishedCount = doneCount + skippedCount + failedCount;
+      const pct = Math.round((finishedCount / total) * 100);
+
+      summary.hidden = false;
+      document.getElementById("queueSummaryText").textContent =
+        `Processed ${finishedCount} / ${total} · Done: ${doneCount} · Skipped: ${skippedCount} · Failed: ${failedCount} · Queued: ${queuedCount}`;
+      document.getElementById("queueProgressFill").style.width = `${pct}%`;
+
+      clearBtn.hidden = activeQueueRun || (doneCount + skippedCount) === 0;
+
+      const filtered = getFilteredQueue();
+      const totalPages = Math.max(1, Math.ceil(filtered.length / QUEUE_PAGE_SIZE));
+      if (queuePage > totalPages) queuePage = totalPages;
+      if (queuePage < 1) queuePage = 1;
+
+      pager.hidden = false;
+      document.getElementById("pageIndicator").textContent =
+        `Page ${queuePage} of ${totalPages} (${filtered.length} shown)`;
+      document.getElementById("prevPageBtn").disabled = queuePage <= 1;
+      document.getElementById("nextPageBtn").disabled = queuePage >= totalPages;
+
+      const startIdx = (queuePage - 1) * QUEUE_PAGE_SIZE;
+      const pageSlice = filtered.slice(startIdx, startIdx + QUEUE_PAGE_SIZE);
+
       list.replaceChildren();
-      list.hidden = !queueItems.length;
-      queueItems.forEach((item, idx) => {
+      list.hidden = pageSlice.length === 0;
+      for (const item of pageSlice) {
         const li = document.createElement("li");
         li.className = "queue-item";
         li.dataset.state = item.state;
-        li.innerHTML = `<span><strong>${item.name}</strong> · ${item.statusText || item.state}</span>`;
-        if (item.state !== "uploading") {
+
+        const info = document.createElement("span");
+        const strong = document.createElement("strong");
+        strong.textContent = item.name;
+        const badge = document.createElement("span");
+        badge.className = "state-pill";
+        badge.textContent = item.state;
+        const detail = document.createTextNode(` ${item.statusText || ""}`);
+        info.append(badge, " ", strong, " ·", detail);
+        li.append(info);
+
+        if (item.state !== "uploading" && item.state !== "indexing") {
           const rm = document.createElement("button");
           rm.type = "button";
           rm.className = "btn-ghost";
           rm.textContent = "Remove";
-          rm.onclick = () => { queueItems.splice(idx, 1); renderQueue(); setBusy(false); };
+          rm.onclick = () => {
+            const pos = queueItems.indexOf(item);
+            if (pos !== -1) queueItems.splice(pos, 1);
+            renderQueue();
+            setBusy(isProcessing, feedback.textContent);
+          };
           li.append(rm);
         }
         list.append(li);
-      });
-      document.getElementById("uploadBtn").disabled = isProcessing || !queueItems.some(i => i.state === "queued");
+      }
+      document.getElementById("uploadBtn").disabled = isProcessing || queuedCount === 0;
+      document.getElementById("retryFailedBtn").disabled = isProcessing || failedCount === 0;
     }
 
     function enqueueFiles(files) {
+      let added = 0;
+      let ignoredNonPdf = 0;
+      let capped = 0;
       for (const file of files) {
-        if (!/\.pdf$/i.test(file.name) || file.size > FILE_LIMIT || libraryNames.has(file.name)) continue;
-        if (!queueItems.some(q => q.name === file.name)) {
-          queueItems.push({ file, name: file.name, state: "queued", statusText: "Ready" });
+        if (!/\.pdf$/i.test(file.name)) {
+          ignoredNonPdf++;
+          continue;
         }
+        if (queueItems.length >= MAX_QUEUE_FILES) {
+          capped++;
+          continue;
+        }
+        const oversized = file.size > FILE_LIMIT;
+        queueItems.push({
+          file,
+          name: file.name,
+          size: file.size,
+          state: oversized ? "failed" : "queued",
+          statusText: oversized ? "Exceeds 20 MiB server limit" : "Queued",
+        });
+        added++;
+      }
+      const notes = [];
+      if (added) notes.push(`Added ${added} PDF(s) to queue.`);
+      if (ignoredNonPdf) notes.push(`Ignored ${ignoredNonPdf} non-PDF file(s).`);
+      if (capped) notes.push(`Queue cap (${MAX_QUEUE_FILES} files) reached; ${capped} file(s) not added.`);
+      if (notes.length) feedback.textContent = notes.join(" ");
+      if (added && queueFilter === "all") {
+        queuePage = Math.max(1, Math.ceil(queueItems.length / QUEUE_PAGE_SIZE));
       }
       renderQueue();
     }
@@ -1362,19 +1588,72 @@
       enqueueFiles(Array.from(e.dataTransfer?.files || []));
     });
 
-    uploadForm.addEventListener("submit", async e => {
-      e.preventDefault();
+    document.getElementById("queueFilter").addEventListener("change", e => {
+      queueFilter = e.target.value;
+      queuePage = 1;
+      renderQueue();
+    });
+    document.getElementById("prevPageBtn").addEventListener("click", () => {
+      if (queuePage > 1) { queuePage--; renderQueue(); }
+    });
+    document.getElementById("nextPageBtn").addEventListener("click", () => {
+      queuePage++;
+      renderQueue();
+    });
+    document.getElementById("clearFinishedBtn").addEventListener("click", () => {
+      if (activeQueueRun) return;
+      for (let i = queueItems.length - 1; i >= 0; i--) {
+        if (queueItems[i].state === "done" || queueItems[i].state === "skipped") {
+          queueItems.splice(i, 1);
+        }
+      }
+      renderQueue();
+      setBusy(isProcessing, "Cleared completed and skipped items from queue.");
+    });
+    document.getElementById("cancelQueueBtn").addEventListener("click", () => {
+      if (!activeQueueRun || cancelRequested) return;
+      cancelRequested = true;
+      setBusy(true, "Cancelling after active file finishes…");
+    });
+    document.getElementById("retryFailedBtn").addEventListener("click", () => {
+      if (isProcessing) return;
+      let retried = 0;
+      for (const item of queueItems) {
+        if (item.state === "failed" && item.size <= FILE_LIMIT) {
+          item.state = "queued";
+          item.statusText = "Queued for retry";
+          retried++;
+        }
+      }
+      renderQueue();
+      if (retried) processQueue();
+    });
+
+    async function processQueue() {
       if (isProcessing) return;
       const pending = queueItems.filter(i => i.state === "queued");
       if (!pending.length) return;
+      activeQueueRun = true;
+      cancelRequested = false;
       setBusy(true, "Indexing PDF queue…");
       lastTraceEvents = [];
+
       for (const item of pending) {
+        if (cancelRequested) break;
+        if (item.state !== "queued") continue;
+
+        if (queueFilter === "all") {
+          const idx = queueItems.indexOf(item);
+          if (idx !== -1) queuePage = Math.floor(idx / QUEUE_PAGE_SIZE) + 1;
+        }
         item.state = "uploading";
-        item.statusText = "Streaming chunks & embeddings…";
+        item.statusText = "Uploading PDF…";
         renderQueue();
+
         const fd = new FormData();
         fd.append("file", item.file);
+        let skippedDetail = null;
+        let indexedLabel = null;
         try {
           const res = await checkedFetch("/stream/upload", { method: "POST", body: fd });
           await readSSE(res, ev => {
@@ -1382,19 +1661,61 @@
             handlePipelineEvent(ev);
             appendLog(ev.step, ev.data, ev.step === "FAILOVER_SWAP" ? "swap" : (ev.step === "ERROR" ? "err" : "done"));
             if (ev.step === "ERROR") throw new Error(ev.data.message);
+            if (ev.step === "INGESTION_START") {
+              item.state = "indexing";
+              item.statusText = `Indexing (${ev.data.total_pages} pages)…`;
+              renderQueue();
+            } else if (ev.step === "CHUNKING") {
+              item.state = "indexing";
+              item.statusText = `Indexing p.${ev.data.page}/${ev.data.total_pages} · chunk #${ev.data.chunk_id + 1}`;
+              renderQueue();
+            } else if (ev.step === "EMBEDDING_DONE") {
+              item.state = "indexing";
+              item.statusText = `Embedding ${ev.data.chunks_embedded} chunks (${ev.data.vector_dim}d)…`;
+              renderQueue();
+            } else if (ev.step === "INDEXING_SKIPPED") {
+              skippedDetail = ev.data?.duplicate_of
+                ? `Skipped · duplicate of ${ev.data.duplicate_of}`
+                : "Skipped · duplicate content";
+            } else if (ev.step === "INDEXING_COMPLETE" && ev.data?.source) {
+              indexedLabel = ev.data.source;
+            } else if (ev.step === "DONE") {
+              if (ev.data?.status === "skipped") {
+                skippedDetail = ev.data?.duplicate_of
+                  ? `Skipped · duplicate of ${ev.data.duplicate_of}`
+                  : "Skipped · duplicate content";
+              } else if (ev.data?.source) {
+                indexedLabel = ev.data.source;
+              }
+            }
           });
-          item.state = "done";
-          item.statusText = "Indexed";
+          if (skippedDetail) {
+            item.state = "skipped";
+            item.statusText = skippedDetail;
+          } else {
+            item.state = "done";
+            item.statusText = indexedLabel && indexedLabel !== item.name ? `Indexed as ${indexedLabel}` : "Indexed";
+          }
         } catch (err) {
-          item.state = "error";
+          item.state = "failed";
           item.statusText = err.message;
         }
         renderQueue();
       }
+
+      const wasCancelled = cancelRequested;
+      activeQueueRun = false;
+      cancelRequested = false;
       document.getElementById("replayBtn").disabled = !lastTraceEvents.length;
       await syncStatus();
       await loadModels(false);
-      setBusy(false, "Indexing finished.");
+      renderQueue();
+      setBusy(false, wasCancelled ? "Queue paused; remaining items kept in queue." : "Indexing finished.");
+    }
+
+    uploadForm.addEventListener("submit", async e => {
+      e.preventDefault();
+      await processQueue();
     });
 
     async function syncStatus() {
@@ -1402,8 +1723,8 @@
         const res = await checkedFetch("/status");
         const data = await res.json();
         const files = data.indexed_files || [];
+        const sources = Array.isArray(data.sources) ? data.sources : [];
         const chunks = data.total_chunks || 0;
-        libraryNames = new Set(files);
         emptyIndex = chunks === 0;
 
         const badge = document.getElementById("statusBadge");
@@ -1412,9 +1733,19 @@
 
         document.getElementById("libraryLabel").textContent = `Indexed documents (${files.length})`;
         const libList = document.getElementById("libraryList");
-        libList.replaceChildren(...files.map(name => {
-          const li = document.createElement("li"); li.textContent = name; return li;
-        }));
+        if (sources.length) {
+          libList.replaceChildren(...sources.map(rec => {
+            const li = document.createElement("li");
+            const idTag = rec.source_id ? ` [${rec.source_id}]` : "";
+            const origTag = rec.filename && rec.filename !== rec.source ? ` (uploaded as ${rec.filename})` : "";
+            li.textContent = `${rec.source}${idTag}${origTag}`;
+            return li;
+          }));
+        } else {
+          libList.replaceChildren(...files.map(name => {
+            const li = document.createElement("li"); li.textContent = name; return li;
+          }));
+        }
         libList.hidden = files.length === 0;
 
         document.getElementById("queryInput").disabled = isProcessing || emptyIndex;
@@ -1498,6 +1829,9 @@
       try {
         await checkedFetch("/reset", { method: "POST", body: fd });
         queueItems.length = 0;
+        queuePage = 1;
+        queueFilter = "all";
+        document.getElementById("queueFilter").value = "all";
         renderQueue();
         resetVisualPipeline();
         document.getElementById("failoverBanner").hidden = true;
