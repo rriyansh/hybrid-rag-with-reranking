@@ -1125,6 +1125,10 @@
         document.getElementById("sub-llm").textContent = `${ev.data.provider}/${ev.data.model}`;
         ticker.textContent = `GENERATING · ${ev.data.model} (${ev.data.prompt_tokens} prompt tok)`;
       } else if (ev.step === "COMPLETED") {
+        if (ev.data.mode === "no_evidence" || ev.data.mode === "greeting") {
+          ticker.textContent = ev.data.mode === "no_evidence" ? "NO MATCHING PASSAGES" : "READY";
+          return;
+        }
         markNodeDone("node-llm");
         if (ev.data.model_used) document.getElementById("sub-llm").textContent = ev.data.model_used;
         document.getElementById("ms-llm").textContent = `${ev.data.llm_ms ?? 0} ms · ${ev.data.total_tokens ?? 0} tok`;

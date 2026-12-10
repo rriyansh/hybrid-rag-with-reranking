@@ -53,12 +53,13 @@ class RagEngineTest(TestCase):
         engine.bm25 = SimpleNamespace(get_scores=Mock(return_value=[0]))
         engine.reranker = Mock()
         engine.llm = Mock()
-        steps = []
+        events = []
 
-        result = engine.query("unknown phrase", callback=lambda event: steps.append(event["step"]))
+        result = engine.query("unknown phrase", callback=events.append)
 
         self.assertEqual(result["citations"], [])
         self.assertIn("No matching passages", result["answer"])
-        self.assertEqual(steps, ["HYBRID_RETRIEVAL", "RERANKING_DONE", "COMPLETED"])
+        self.assertEqual([event["step"] for event in events], ["HYBRID_RETRIEVAL", "COMPLETED"])
+        self.assertEqual(events[-1]["data"]["mode"], "no_evidence")
         engine.reranker.rerank.assert_not_called()
         engine.llm.chat.completions.create.assert_not_called()

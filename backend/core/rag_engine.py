@@ -1,6 +1,7 @@
 """Multi-model Hybrid RAG Engine with automatic provider/embedding/reranker/storage failover."""
 import json
 import logging
+import math
 import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -314,25 +315,36 @@ class HybridRAGEngine:
             return len(tokenizer.encode_ordinary(text))
         return len(text.split())
 
+    def _read_embedding_batch(self, client, model: str, texts: List[str]) -> List[List[float]]:
+        response = client.embeddings.create(input=texts, model=model)
+        items = response.data
+        indices = [getattr(item, "index", None) for item in items]
+        if any(_safe_int(index) is None for index in indices) or sorted(indices) != list(range(len(texts))):
+            raise RuntimeError("Embedding response indices do not match the input batch.")
+
+        vectors = [item.embedding for item in sorted(items, key=lambda item: item.index)]
+        dimension = getattr(self, "vector_dimension", None) or len(vectors[0] or [])
+        if not dimension or any(not vec or len(vec) != dimension for vec in vectors):
+            raise RuntimeError("Embedding response has an invalid or inconsistent vector dimension.")
+        if any(
+            isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value)
+            for vec in vectors for value in vec
+        ):
+            raise RuntimeError("Embedding response contains non-finite or non-numeric values.")
+        return vectors
+
     def _get_embeddings(self, texts: List[str]) -> List[List[float]]:
+        if not texts:
+            return []
         if getattr(self, "embedding_provider", None) == "local-fallback":
             dim = getattr(self, "vector_dimension", None) or VECTOR_DIMENSION
             vecs = local_hash_embed(texts, dim=dim)
-            if getattr(self, "vector_dimension", None) is None:
-                self._init_collection(len(vecs[0]), lock_dimension=True)
-            return vecs
-
-        embed_client = getattr(self, "embed_client", None) or getattr(self, "llm", None)
-        if embed_client is None:
-            raise RuntimeError("Embedding client is not initialized.")
-
-        model = getattr(self, "embedding_model", "nomic-embed-text")
-        resp = embed_client.embeddings.create(input=texts, model=model)
-        items = sorted(resp.data, key=lambda item: item.index)
-        if not items or not items[0].embedding:
-            raise RuntimeError("Empty embedding vector returned.")
-
-        vecs = [item.embedding for item in items]
+        else:
+            embed_client = getattr(self, "embed_client", getattr(self, "llm", None))
+            if embed_client is None:
+                raise RuntimeError("Embedding client is not initialized.")
+            model = getattr(self, "embedding_model", "nomic-embed-text")
+            vecs = self._read_embedding_batch(embed_client, model, texts)
         if getattr(self, "vector_dimension", None) is None:
             self._init_collection(len(vecs[0]), lock_dimension=True)
         return vecs
@@ -347,52 +359,46 @@ class HybridRAGEngine:
         try:
             vecs = self._get_embeddings(texts)
             return vecs, primary_prov, primary_mod, False
-        except Exception as exc:
-            if registry is None:
+        except Exception:
+            # Equal dimensions do not make two embedding models compatible.
+            # A locked vector space must also be preserved between upload batches.
+            if registry is None or getattr(self, "vector_dimension", None) is not None:
                 raise
-            last_error: Optional[Exception] = exc
 
         candidates = registry.build_failover_chain("embedding", primary_prov, primary_mod)
         for prov, mod in candidates:
             if prov == primary_prov and mod == primary_mod:
                 continue
+            client = None
             try:
                 if prov == "local-fallback":
-                    dim = getattr(self, "vector_dimension", None) or VECTOR_DIMENSION
-                    vecs = local_hash_embed(texts, dim=dim)
+                    vecs = local_hash_embed(texts, dim=VECTOR_DIMENSION)
                 else:
                     client = self._safe_build_client(prov, mod)
                     if client is None:
                         continue
-                    resp = client.embeddings.create(input=texts, model=mod)
-                    items = sorted(resp.data, key=lambda item: item.index)
-                    if not items or not items[0].embedding:
-                        raise RuntimeError("Empty embedding vector returned.")
-                    vecs = [item.embedding for item in items]
-
-                first_dim = len(vecs[0])
-                current_dim = getattr(self, "vector_dimension", None)
-                if current_dim is None:
-                    self._init_collection(first_dim, lock_dimension=True)
-                elif first_dim != current_dim:
-                    continue
-
-                self.embedding_provider = prov
-                self.embedding_model = mod
-                self._emit(callback, "FAILOVER_SWAP", {
-                    "stage": "embedding",
-                    "swapped_to": f"{prov}/{mod}",
-                    "reason": str(last_error or "Primary unavailable"),
-                })
-                return vecs, prov, mod, True
-            except Exception as exc:
-                last_error = exc
+                    vecs = self._read_embedding_batch(client, mod, texts)
+            except Exception:
+                if client is not None:
+                    client.close()
                 continue
 
-        dim = getattr(self, "vector_dimension", None) or VECTOR_DIMENSION
-        if getattr(self, "vector_dimension", None) is None:
-            self._init_collection(dim, lock_dimension=True)
-        return local_hash_embed(texts, dim=dim), "local-fallback", f"deterministic-hash-{dim}d", True
+            self._init_collection(len(vecs[0]), lock_dimension=True)
+            previous_client = getattr(self, "embed_client", None)
+            self.embed_client = client
+            self.embedding_provider = prov
+            self.embedding_model = mod
+            self.embedding_base_url = None
+            if previous_client is not None and previous_client is not getattr(self, "llm", None):
+                previous_client.close()
+            self._emit(callback, "FAILOVER_SWAP", {
+                "stage": "embedding",
+                "swapped_to": f"{prov}/{mod}",
+                "reason": "Configured embedding model unavailable.",
+            })
+            return vecs, prov, mod, True
+
+        raise RuntimeError("No embedding provider returned a usable batch.")
 
     def _chat_with_failover(
         self, messages: List[Dict[str, str]], top_chunks: List[Dict], callback: Optional[Callable] = None

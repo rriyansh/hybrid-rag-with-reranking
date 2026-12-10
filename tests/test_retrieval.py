@@ -38,3 +38,46 @@ class RetrievalTest(TestCase):
         create.return_value.data[0].embedding = [0.0]
         with self.assertRaisesRegex(RuntimeError, "dimension"):
             engine._get_embeddings(["a", "b"])
+
+    def test_embedding_batch_rejects_missing_extra_and_non_finite_vectors(self):
+        engine = HybridRAGEngine.__new__(HybridRAGEngine)
+        create = Mock()
+        engine.embed_client = SimpleNamespace(embeddings=SimpleNamespace(create=create))
+        first = SimpleNamespace(index=0, embedding=[1.0, 2.0])
+        second = SimpleNamespace(index=1, embedding=[3.0, 4.0])
+        for rows in ([first], [first, second, SimpleNamespace(index=2, embedding=[5.0, 6.0])]):
+            with self.subTest(rows=rows):
+                create.return_value = SimpleNamespace(data=rows)
+                with self.assertRaisesRegex(RuntimeError, "indices"):
+                    engine._get_embeddings(["a", "b"])
+        create.return_value = SimpleNamespace(data=[first, second])
+        second.embedding = [3.0, float("nan")]
+        with self.assertRaisesRegex(RuntimeError, "non-finite"):
+            engine._get_embeddings(["a", "b"])
+        self.assertIsNone(getattr(engine, "vector_dimension", None))
+
+    def test_first_batch_can_fail_over_but_later_batches_keep_the_same_model(self):
+        engine = HybridRAGEngine.__new__(HybridRAGEngine)
+        engine.registry = Mock()
+        engine.embedding_provider = "ollama"
+        engine.embedding_model = "primary"
+        broken = Mock()
+        broken.embeddings.create.return_value = SimpleNamespace(data=[])
+        engine.embed_client = broken
+        fallback = Mock()
+        fallback.embeddings.create.return_value = SimpleNamespace(
+            data=[SimpleNamespace(index=0, embedding=[0.1, 0.2])]
+        )
+        engine._safe_build_client = Mock(return_value=fallback)
+        engine.registry.build_failover_chain.return_value = [("ollama", "primary"), ("lmstudio", "fallback")]
+
+        result = engine._embed_with_failover(["first"])
+        self.assertEqual(result, ([[0.1, 0.2]], "lmstudio", "fallback", True))
+        self.assertIs(engine.embed_client, fallback)
+        self.assertEqual(engine.vector_dimension, 2)
+        self.assertEqual(engine._embed_with_failover(["second"])[1:], ("lmstudio", "fallback", False))
+        fallback.embeddings.create.side_effect = RuntimeError("embedding provider unavailable")
+        with self.assertRaisesRegex(RuntimeError, "provider unavailable"):
+            engine._embed_with_failover(["later"])
+        engine.registry.build_failover_chain.assert_called_once()
+        engine._safe_build_client.assert_called_once_with("lmstudio", "fallback")
