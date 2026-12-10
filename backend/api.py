@@ -1,4 +1,5 @@
-
+"""FastAPI server with multi-model discovery, runtime switching, and SSE pipelines."""
+import json
 import logging
 import os
 from pathlib import Path
@@ -54,9 +55,9 @@ default_embed_model = os.getenv(
     "text-embedding-3-small" if default_embed_provider == "openai" else "nomic-embed-text",
 ).strip()
 
-qdrant_path = os.getenv("QDRANT_PATH", ":memory:").strip()
+qdrant_path = os.getenv("QDRANT_PATH", "backend/qdrant_data").strip()
 
-app = FastAPI(title="Hybrid RAG Workspace API")
+app = FastAPI(title="Hybrid RAG Motion Studio API")
 engine = HybridRAGEngine(
     registry=registry,
     chat_provider=default_chat_provider,
@@ -90,10 +91,9 @@ def serve_ui():
 @app.get("/models")
 def list_models():
     catalog = registry.discover_catalog()
-    active = engine.get_model_config()
     return {
         **catalog,
-        "active": active,
+        "active": engine.get_model_config(),
         "embedding_locked": len(engine.chunks_store) > 0,
     }
 
@@ -147,15 +147,15 @@ def public_error(error):
     if isinstance(error, PdfReadError):
         return 422, "This PDF could not be read. Try exporting a fresh copy."
     if isinstance(error, AuthenticationError):
-        return 502, "The provider rejected the API key. Check your .env or switch to a local model."
+        return 502, "The provider rejected the API key. Check your .env or switch to local Ollama."
     if isinstance(error, NotFoundError):
-        return 422, "The selected model was not found on the provider. Pull the model in Ollama or choose another."
+        return 422, "Model not found on provider. Run 'ollama pull <model>' in Terminal or choose an installed model."
     if isinstance(error, RateLimitError):
-        return 503, "Provider rate limit or quota exceeded. Try again later or switch to a local Ollama model."
+        return 503, "Provider rate limit or quota exceeded. Switch to local Ollama."
     if isinstance(error, APIConnectionError):
-        return 503, "Could not reach the AI provider. If using Ollama or LM Studio, verify the local server is running."
+        return 503, "Cannot reach AI provider. Start Ollama ('ollama serve' or open Ollama.app) and try again."
     if isinstance(error, APIStatusError):
-        return 502, f"Model provider returned HTTP {error.status_code}. Verify the selected model supports this operation."
+        return 502, f"Model provider returned HTTP {error.status_code}. Verify the model supports this operation."
     log.error("Workspace operation failed: %s", type(error).__name__)
     return 500, "The workspace could not complete the request. Check the server log and try again."
 
