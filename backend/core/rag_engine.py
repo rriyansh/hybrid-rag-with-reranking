@@ -312,7 +312,9 @@ class HybridRAGEngine:
         tokenizer = getattr(self, "tokenizer", None)
         if tokenizer is not None:
             return len(tokenizer.encode_ordinary(text))
-      def _get_embeddings(self, texts: List[str]) -> List[List[float]]:
+        return len(text.split())
+
+    def _get_embeddings(self, texts: List[str]) -> List[List[float]]:
         if getattr(self, "embedding_provider", None) == "local-fallback":
             dim = getattr(self, "vector_dimension", None) or VECTOR_DIMENSION
             vecs = local_hash_embed(texts, dim=dim)
