@@ -1,3 +1,5 @@
+import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -10,6 +12,7 @@ from pypdf import PdfWriter
 
 from backend.core.memory import ConversationMemory
 from backend.core.rag_engine import HybridRAGEngine, PDFIndexError
+from backend.core.uploads import staged_pdf
 
 
 with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}):
@@ -114,3 +117,58 @@ class WorkspaceAPITest(TestCase):
         self.assertEqual(self.client.post("/reset", data={"session_id": "second"}).status_code, 200)
         self.assertEqual(ask("first", "New corpus").status_code, 200)
         self.assertEqual(self.engine.query.call_args.kwargs["chat_history"], "")
+
+    def test_staged_pdf_computes_sha256_while_streaming(self):
+        raw = b"%PDF-1.7\n" + (b"chunk-data-" * 8000)
+        expected_hash = hashlib.sha256(raw).hexdigest()
+        with staged_pdf("streamed.pdf", io.BytesIO(raw)) as staged:
+            self.assertEqual(staged.name, "streamed.pdf")
+            self.assertEqual(staged.sha256, expected_hash)
+            self.assertEqual(staged.size, len(raw))
+            self.assertEqual(Path(staged).read_bytes(), raw)
+
+    def test_failed_indexing_can_be_retried_and_duplicate_returns_skipped(self):
+        raw = b"%PDF-1.7\nretry-and-dedup-fixture"
+        expected_hash = hashlib.sha256(raw).hexdigest()
+        attempts = {"count": 0}
+
+        def flaky_ingest(path, callback=None, content_sha256=None):
+            self.assertEqual(content_sha256, expected_hash)
+            attempts["count"] += 1
+            if attempts["count"] == 1:
+                raise PDFIndexError("Transient failure before commit.")
+            if attempts["count"] == 2:
+                if callback:
+                    callback({"step": "INDEXING_COMPLETE", "data": {"source": "retry.pdf"}})
+                return {"status": "indexed", "file": "retry.pdf", "source": "retry.pdf", "sha256": content_sha256}
+            skip_data = {
+                "status": "skipped",
+                "reason": "duplicate_content",
+                "file": "retry-dup.pdf",
+                "duplicate_of": "retry.pdf",
+                "sha256": content_sha256,
+            }
+            if callback:
+                callback({"step": "INDEXING_SKIPPED", "data": skip_data})
+            return skip_data
+
+        self.engine.ingest_pdf.side_effect = flaky_ingest
+
+        # 1. First attempt fails; hash is not recorded so retry can succeed
+        first = self.client.post("/upload", files={"file": ("retry.pdf", raw, "application/pdf")})
+        self.assertEqual(first.status_code, 422)
+
+        # 2. Retry succeeds
+        second = self.client.post("/upload", files={"file": ("retry.pdf", raw, "application/pdf")})
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(second.json()["status"], "indexed")
+
+        # 3. Duplicate content under a different filename returns skipped (not an error)
+        dup_std = self.client.post("/upload", files={"file": ("retry-dup.pdf", raw, "application/pdf")})
+        self.assertEqual(dup_std.status_code, 200)
+        self.assertEqual(dup_std.json()["status"], "skipped")
+        self.assertEqual(dup_std.json()["duplicate_of"], "retry.pdf")
+
+        dup_stream = self.client.post("/stream/upload", files={"file": ("retry-dup.pdf", raw, "application/pdf")})
+        self.assertEqual(dup_stream.status_code, 200)
+        self.assertEqual([ev["step"] for ev in events(dup_stream)], ["INDEXING_SKIPPED", "DONE"])
