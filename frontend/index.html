@@ -4,7 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#060a10" />
-  <title>Hybrid RAG Motion Studio · Real-Time Neural Pipeline</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><rect width='24' height='24' rx='6' fill='%236ee7b7'/><path d='M12 4l8 4.5-8 4.5-8-4.5L12 4zm8 8.5l-8 4.5-8-4.5' stroke='%2305130f' stroke-width='2.2' fill='none'/></svg>" />
+  <title>Hybrid RAG Motion Studio · Multi-Engine Failover Pipeline</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@700;800&family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -90,7 +91,7 @@
       margin: 0;
       color: #94a3b8;
       font-size: 14px;
-      max-width: 70ch;
+      max-width: 72ch;
     }
 
     .badges {
@@ -124,6 +125,12 @@
       background: rgba(56, 189, 248, 0.14);
       color: #7dd3fc;
       border-color: rgba(56, 189, 248, 0.4);
+    }
+
+    .badge.rerank {
+      background: rgba(251, 191, 36, 0.14);
+      color: #fcd34d;
+      border-color: rgba(251, 191, 36, 0.4);
     }
 
     .pulse-dot {
@@ -200,6 +207,17 @@
       color: #94a3b8;
     }
 
+    .failover-banner {
+      grid-column: 1 / -1;
+      background: rgba(251, 191, 36, 0.12);
+      border: 1px solid rgba(251, 191, 36, 0.45);
+      color: #fde68a;
+      border-radius: 10px;
+      padding: 8px 12px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+    }
+
     .btn-primary {
       font-family: var(--font-sans);
       font-size: 13px;
@@ -263,7 +281,6 @@
       color: #f8fafc;
     }
 
-    /* Motion-Graphics Pipeline Stage */
     .motion-stage {
       position: relative;
       background: #060b12;
@@ -669,6 +686,7 @@
 
     .log-entry.err { border-left-color: #ef4444; }
     .log-entry.done { border-left-color: #10b981; }
+    .log-entry.swap { border-left-color: #fbbf24; color: #fde68a; }
 
     .feedback {
       margin: 0;
@@ -694,20 +712,21 @@
     <div>
       <div class="brand">
         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m12 3 9 5-9 5-9-5 9-5Zm9 9-9 5-9-5m18 4-9 5-9-5"/></svg>
-        Live Neural RAG Workbench
+        Multi-Engine Auto-Failover RAG Workbench
       </div>
       <h1>Hybrid RAG Motion Studio</h1>
-      <p>Real-time visual telemetry across PDF chunking, local Ollama / OpenAI embeddings, BM25 lexical fusion, and FlashRank cross-encoder reranking.</p>
+      <p>Real-time motion telemetry across PDF chunking, local Ollama / fallback embeddings, BM25 lexical fusion, and multi-tier reranking.</p>
     </div>
     <div class="badges">
       <span id="providerBadge" class="badge local"><span class="pulse-dot"></span>Detecting models…</span>
+      <span id="rerankBadge" class="badge rerank"><span class="pulse-dot"></span>Reranker: auto</span>
       <span id="statusBadge" class="badge"><span class="pulse-dot"></span>0 chunks</span>
     </div>
   </header>
 
   <section class="runtime-bar" aria-label="AI Model Configuration">
     <div class="runtime-field">
-      <label for="chatProvider">Chat LLM Provider & Model</label>
+      <label for="chatProvider">Chat LLM Provider & Model (Auto-Failover Enabled)</label>
       <div class="runtime-controls">
         <select id="chatProvider">
           <option value="ollama">Ollama (Local)</option>
@@ -715,6 +734,7 @@
           <option value="lmstudio">LM Studio (Local)</option>
           <option value="openrouter">OpenRouter</option>
           <option value="custom">Custom URL</option>
+          <option value="local-fallback">Offline Extractive Fallback</option>
         </select>
         <input id="chatModel" class="runtime-input" list="chatModelList" placeholder="llama3.2" />
         <datalist id="chatModelList"></datalist>
@@ -722,7 +742,7 @@
     </div>
 
     <div class="runtime-field">
-      <label for="embedProvider">Embedding Provider & Model</label>
+      <label for="embedProvider">Embedding Provider & Model (Auto-Failover Enabled)</label>
       <div class="runtime-controls">
         <select id="embedProvider">
           <option value="ollama">Ollama (Local)</option>
@@ -730,6 +750,7 @@
           <option value="lmstudio">LM Studio (Local)</option>
           <option value="openrouter">OpenRouter</option>
           <option value="custom">Custom URL</option>
+          <option value="local-fallback">Offline Hash Vectors (384d)</option>
         </select>
         <input id="embedModel" class="runtime-input" list="embedModelList" placeholder="nomic-embed-text" />
         <datalist id="embedModelList"></datalist>
@@ -747,7 +768,8 @@
       <button id="refreshModelsBtn" class="btn-ghost" type="button">Scan Local</button>
     </div>
 
-    <p id="runtimeNote" class="runtime-note" role="status">Scanning Ollama and LM Studio endpoints…</p>
+    <div id="failoverBanner" class="failover-banner" hidden></div>
+    <p id="runtimeNote" class="runtime-note" role="status">Scanning Ollama, LM Studio, and fallback engines…</p>
   </section>
 
   <!-- Left Panel: Corpus & Grounded Chat -->
@@ -770,7 +792,7 @@
     </details>
 
     <div id="chat-box" role="log" tabindex="0">
-      <div class="msg bot" id="welcomeMessage">Upload a PDF above and watch the real-time neural pipeline on the right as your document is chunked, embedded, and queried.</div>
+      <div class="msg bot" id="welcomeMessage">Upload a PDF above and watch the real-time neural pipeline on the right. If any provider or reranker is unavailable, the engine automatically swaps to the next healthy tier.</div>
     </div>
 
     <div class="prompt-bar">
@@ -841,8 +863,8 @@
 
           <g id="node-rerank" class="node-group" style="--node-color:#fbbf24;" transform="translate(550, 22)">
             <rect class="node-box" width="265" height="86" rx="12" />
-            <text class="node-title" x="14" y="25">04. FlashRank Cross-Encoder</text>
-            <text id="sub-rerank" class="node-sub" x="14" y="45">ms-marco-MiniLM-L-12-v2</text>
+            <text class="node-title" x="14" y="25">04. Multi-Tier Reranker</text>
+            <text id="sub-rerank" class="node-sub" x="14" y="45">FlashRank / Semantic-RRF</text>
             <text id="ms-rerank" class="node-ms" x="14" y="70">-- ms</text>
           </g>
 
@@ -856,7 +878,7 @@
           <g id="node-llm" class="node-group" style="--node-color:#6ee7b7;" transform="translate(550, 232)">
             <rect class="node-box" width="265" height="86" rx="12" />
             <text class="node-title" x="14" y="25">05. Grounded LLM Synthesis</text>
-            <text id="sub-llm" class="node-sub" x="14" y="45">Local Ollama / Cloud LLM</text>
+            <text id="sub-llm" class="node-sub" x="14" y="45">Ollama / Auto-Failover</text>
             <text id="ms-llm" class="node-ms" x="14" y="70">-- ms · 0 tok</text>
           </g>
         </svg>
@@ -883,7 +905,7 @@
 
       <div class="subcard">
         <div class="subcard-head">
-          <span>FlashRank Candidate Race</span>
+          <span>Reranker Candidate Race</span>
           <span id="rerankCountBadge" style="color:var(--amber);">Top-3 filter</span>
         </div>
         <div class="candidate-list" id="candidateList">
@@ -1045,7 +1067,12 @@
 
     function handlePipelineEvent(ev) {
       const ticker = document.getElementById("liveTicker");
-      if (ev.step === "INGESTION_START") {
+      if (ev.step === "FAILOVER_SWAP") {
+        const banner = document.getElementById("failoverBanner");
+        banner.hidden = false;
+        banner.textContent = `⚡ Auto-Swap (${ev.data.stage}): Switched to ${ev.data.swapped_to} — ${ev.data.reason}`;
+        ticker.textContent = `SWAPPED · ${ev.data.swapped_to}`;
+      } else if (ev.step === "INGESTION_START") {
         resetVisualPipeline();
         activateNode("node-ingest");
         ticker.textContent = `INGESTING · ${ev.data.file} (${ev.data.total_pages} pages)`;
@@ -1088,7 +1115,7 @@
         spawnBurst("path-hybrid-rerank", "#fbbf24", 8);
         document.getElementById("ms-rerank").textContent = `${ev.data.duration_ms} ms`;
         const topScore = ev.data.top_chunks?.[0]?.score ?? 0;
-        document.getElementById("sub-rerank").textContent = `Top score: ${topScore}`;
+        document.getElementById("sub-rerank").textContent = `${ev.data.reranker_backend || "reranker"} (${topScore})`;
         renderCandidateRace(ev.data.all_candidates || ev.data.top_chunks);
         ticker.textContent = `RERANKED · Top relevance ${topScore}`;
       } else if (ev.step === "LLM_GENERATING") {
@@ -1099,6 +1126,7 @@
         ticker.textContent = `GENERATING · ${ev.data.model} (${ev.data.prompt_tokens} prompt tok)`;
       } else if (ev.step === "COMPLETED") {
         markNodeDone("node-llm");
+        if (ev.data.model_used) document.getElementById("sub-llm").textContent = ev.data.model_used;
         document.getElementById("ms-llm").textContent = `${ev.data.llm_ms ?? 0} ms · ${ev.data.total_tokens ?? 0} tok`;
         ticker.textContent = `COMPLETE · Total ${ev.data.total_ms ?? 0} ms`;
       }
@@ -1199,9 +1227,13 @@
         embedModelEl.disabled = isProcessing || locked;
 
         const ollama = providerCatalog.ollama || {};
-        const openai = providerCatalog.openai || {};
         document.getElementById("providerBadge").innerHTML =
           `<span class="pulse-dot"></span>${active.chat_provider}: ${active.llm_model}`;
+        if (active.reranker_backend) {
+          document.getElementById("rerankBadge").innerHTML =
+            `<span class="pulse-dot"></span>${active.reranker_backend}`;
+          document.getElementById("sub-rerank").textContent = active.reranker_backend;
+        }
         document.getElementById("sub-llm").textContent = `${active.chat_provider}/${active.llm_model}`;
         document.getElementById("sub-dense").textContent =
           `${active.embedding_model}${active.vector_dimension ? ` (${active.vector_dimension}d)` : ""}`;
@@ -1209,12 +1241,11 @@
           document.getElementById("dimBadge").textContent = `${active.vector_dimension} dims`;
         }
 
-        const parts = [
-          ollama.available ? `Ollama online (${ollama.installed_models?.length || 0} models)` : "Ollama offline (start Ollama app)",
-          openai.available ? "OpenAI key set" : "Local-only mode",
-        ];
-        runtimeNote.textContent = `${parts.join(" · ")}${locked ? " · Embedding locked while PDFs are indexed (Reset Index to switch)." : ""}`;
-        if (announce) feedback.textContent = "Scanned local Ollama and cloud providers.";
+        const statusLine = ollama.available
+          ? `Ollama online (${ollama.installed_models?.length || 0} models detected) · Auto-failover armed`
+          : "Ollama offline (auto-failover armed: will swap to LM Studio / Cloud / Built-in offline fallback)";
+        runtimeNote.textContent = `${statusLine}${locked ? " · Embedding locked while PDFs are indexed (Reset Index to switch)." : ""}`;
+        if (announce) feedback.textContent = "Scanned local Ollama and failover providers.";
       } catch {
         runtimeNote.textContent = "Backend unreachable. Start uvicorn on port 8000.";
       }
@@ -1345,7 +1376,7 @@
           await readSSE(res, ev => {
             lastTraceEvents.push(ev);
             handlePipelineEvent(ev);
-            appendLog(ev.step, ev.data, ev.step === "ERROR" ? "err" : "done");
+            appendLog(ev.step, ev.data, ev.step === "FAILOVER_SWAP" ? "swap" : (ev.step === "ERROR" ? "err" : "done"));
             if (ev.step === "ERROR") throw new Error(ev.data.message);
           });
           item.state = "done";
@@ -1401,7 +1432,7 @@
 
       input.value = "";
       addMessage("user", query);
-      setBusy(true, "Running Hybrid RAG + FlashRank pipeline…");
+      setBusy(true, "Running Hybrid RAG + Multi-Tier Reranker…");
       lastTraceEvents = [];
 
       const fd = new FormData();
@@ -1414,7 +1445,7 @@
         await readSSE(res, ev => {
           lastTraceEvents.push(ev);
           handlePipelineEvent(ev);
-          appendLog(ev.step, ev.data, ev.step === "ERROR" ? "err" : "done");
+          appendLog(ev.step, ev.data, ev.step === "FAILOVER_SWAP" ? "swap" : (ev.step === "ERROR" ? "err" : "done"));
           if (ev.step === "ERROR") throw new Error(ev.data.message);
           if (ev.step === "FINAL_ANSWER") finalPayload = ev.data;
         });
@@ -1439,6 +1470,7 @@
           }
           addMessage("bot", finalPayload.answer || "No answer returned.", meta);
         }
+        await loadModels(false);
         setBusy(false, "Pipeline complete.");
       } catch (err) {
         addMessage("bot", err.message, null, true);
@@ -1464,6 +1496,7 @@
         queueItems.length = 0;
         renderQueue();
         resetVisualPipeline();
+        document.getElementById("failoverBanner").hidden = true;
         document.getElementById("logs").replaceChildren();
         document.getElementById("candidateList").innerHTML =
           `<div style="font-size:12px;color:#64748b;padding:12px 4px;">Index cleared. Upload a PDF to begin.</div>`;
