@@ -17,13 +17,17 @@ try:
     from .providers import ProviderRegistry, local_hash_embed
     from .reranker import MultiTierReranker, RerankRequest
     from .retrieval import build_keyword_index, keyword_hits
+    from .uploads import compute_file_sha256
 except ImportError:
     from providers import ProviderRegistry, local_hash_embed
     from reranker import MultiTierReranker, RerankRequest
     from retrieval import build_keyword_index, keyword_hits
+    from uploads import compute_file_sha256
 
 log = logging.getLogger(__name__)
 VECTOR_DIMENSION = 384
+MAX_PAGES_PER_PDF = 200
+MAX_CHUNKS_PER_PDF = 3_000
 
 
 class PDFIndexError(ValueError):
@@ -88,6 +92,8 @@ class HybridRAGEngine:
         self.chunks_store: List[Dict] = []
         self.chunk_vectors: Dict[int, List[float]] = {}
         self.indexed_files: List[str] = []
+        self.indexed_hashes: Dict[str, Dict[str, str]] = {}
+        self.source_records: List[Dict[str, Optional[str]]] = []
         self.bm25 = None
         self.tokenizer = tiktoken.get_encoding("cl100k_base")
         self._closed = False
@@ -208,6 +214,22 @@ class HybridRAGEngine:
             )
         self.vector_dimension = dimension if lock_dimension else None
 
+    def _resolve_unique_source(self, filename: str) -> str:
+        used = set(getattr(self, "indexed_files", []))
+        for record in getattr(self, "source_records", []):
+            if isinstance(record, dict) and record.get("source"):
+                used.add(record["source"])
+        if filename not in used:
+            return filename
+        stem = Path(filename).stem
+        suffix = Path(filename).suffix or ".pdf"
+        counter = 2
+        while True:
+            candidate = f"{stem} ({counter}){suffix}"
+            if candidate not in used:
+                return candidate
+            counter += 1
+
     def _save_state(self):
         if not getattr(self, "meta_file", None):
             return
@@ -216,6 +238,8 @@ class HybridRAGEngine:
             "chunks_store": self.chunks_store,
             "chunk_vectors": {str(k): v for k, v in getattr(self, "chunk_vectors", {}).items()},
             "indexed_files": self.indexed_files,
+            "indexed_hashes": getattr(self, "indexed_hashes", {}),
+            "source_records": getattr(self, "source_records", []),
             "vector_dimension": self.vector_dimension,
             "chat_provider": self.chat_provider,
             "llm_model": self.llm_model,
@@ -287,9 +311,33 @@ class HybridRAGEngine:
                 self.chat_base_url = saved_chat_url
                 self.llm = self._safe_build_client(saved_chat_provider, saved_llm_model, saved_chat_url)
 
+            raw_hashes = data.get("indexed_hashes")
+            restored_hashes: Dict[str, Dict[str, str]] = {}
+            if isinstance(raw_hashes, dict):
+                for digest, entry in raw_hashes.items():
+                    if isinstance(digest, str) and len(digest) == 64 and isinstance(entry, dict):
+                        src = entry.get("source")
+                        if isinstance(src, str) and src:
+                            restored_hashes[digest.lower()] = {
+                                "source_id": str(entry.get("source_id") or f"doc-{digest[:12]}"),
+                                "source": src,
+                                "filename": str(entry.get("filename") or src),
+                            }
+
+            raw_records = data.get("source_records")
+            if isinstance(raw_records, list):
+                restored_records = [rec for rec in raw_records if isinstance(rec, dict) and rec.get("source")]
+            else:
+                restored_records = [
+                    {"source_id": None, "source": name, "filename": name, "sha256": None}
+                    for name in files
+                ]
+
             self.chunks_store = chunks
             self.chunk_vectors = restored_vecs
             self.indexed_files = files
+            self.indexed_hashes = restored_hashes
+            self.source_records = restored_records
             self.vector_dimension = dim
             self.bm25 = build_keyword_index(chunk["text"] for chunk in chunks)
             return True
@@ -301,6 +349,8 @@ class HybridRAGEngine:
         self.chunks_store = []
         self.chunk_vectors = {}
         self.indexed_files = []
+        self.indexed_hashes = {}
+        self.source_records = []
         self.bm25 = None
         if getattr(self, "meta_file", None):
             self.meta_file.unlink(missing_ok=True)
@@ -480,21 +530,49 @@ class HybridRAGEngine:
 
         raise RuntimeError("All chat providers failed.")
 
-    def ingest_pdf(self, file_path: str, callback: Optional[Callable] = None):
+    def ingest_pdf(
+        self,
+        file_path: str,
+        callback: Optional[Callable] = None,
+        content_sha256: Optional[str] = None,
+    ) -> Dict:
         total_start = time.perf_counter()
+        filename = os.path.basename(file_path)
+        content_hash = (content_sha256 or compute_file_sha256(file_path)).strip().lower()
+        indexed_hashes = getattr(self, "indexed_hashes", None)
+        if indexed_hashes is None:
+            indexed_hashes = {}
+            self.indexed_hashes = indexed_hashes
+
+        if content_hash in indexed_hashes:
+            existing = indexed_hashes[content_hash]
+            existing_source = existing["source"] if isinstance(existing, dict) else str(existing)
+            existing_id = existing.get("source_id") if isinstance(existing, dict) else None
+            payload = {
+                "status": "skipped",
+                "reason": "duplicate_content",
+                "file": filename,
+                "duplicate_of": existing_source,
+                "source_id": existing_id,
+                "sha256": content_hash,
+            }
+            self._emit(callback, "INDEXING_SKIPPED", payload)
+            return payload
+
         reader = PdfReader(file_path)
         if reader.is_encrypted:
             raise PDFIndexError("This PDF is password-protected. Upload an unlocked copy.")
-        if len(reader.pages) > 200:
+        if len(reader.pages) > MAX_PAGES_PER_PDF:
             raise PDFIndexError("PDFs must contain 200 pages or fewer.")
-        filename = os.path.basename(file_path)
-        if filename in self.indexed_files:
-            raise PDFIndexError("A PDF with this filename is already indexed. Rename it or reset the index.")
+        source_label = self._resolve_unique_source(filename)
+        source_id = f"doc-{content_hash[:12]}"
         new_chunks = []
 
         t0 = time.perf_counter()
         self._emit(callback, "INGESTION_START", {
             "file": filename,
+            "source": source_label,
+            "source_id": source_id,
             "total_pages": len(reader.pages),
         })
 
@@ -513,13 +591,15 @@ class HybridRAGEngine:
                 chunk_text = " ".join(words[i:i + chunk_size])
                 if not chunk_text.strip():
                     continue
-                if len(new_chunks) >= 3_000:
+                if len(new_chunks) >= MAX_CHUNKS_PER_PDF:
                     raise PDFIndexError("This PDF has too much text to index at once. Split it and try again.")
                 chunk_data = {
                     "id": len(self.chunks_store) + len(new_chunks),
                     "text": chunk_text,
                     "page": page_num,
-                    "source": filename,
+                    "source": source_label,
+                    "source_id": source_id,
+                    "original_filename": filename,
                     "tokens": self.count_tokens(chunk_text),
                 }
                 new_chunks.append(chunk_data)
@@ -576,17 +656,42 @@ class HybridRAGEngine:
         })
 
         self.chunks_store = combined_chunks
-        self.indexed_files = [*self.indexed_files, filename]
+        self.indexed_files = [*getattr(self, "indexed_files", []), source_label]
+        indexed_hashes[content_hash] = {
+            "source_id": source_id,
+            "source": source_label,
+            "filename": filename,
+        }
+        self.indexed_hashes = indexed_hashes
+        records = list(getattr(self, "source_records", []))
+        records.append({
+            "source_id": source_id,
+            "source": source_label,
+            "filename": filename,
+            "sha256": content_hash,
+        })
+        self.source_records = records
         self.bm25 = keyword_index
         self._save_state()
         total_ms = round((time.perf_counter() - total_start) * 1000, 1)
 
         self._emit(callback, "INDEXING_COMPLETE", {
+            "file": filename,
+            "source": source_label,
+            "source_id": source_id,
+            "sha256": content_hash,
             "total_indexed_chunks": len(self.chunks_store),
             "indexed_files": self.indexed_files,
             "bm25_ms": bm25_ms,
             "total_pipeline_ms": total_ms,
         })
+        return {
+            "status": "indexed",
+            "file": filename,
+            "source": source_label,
+            "source_id": source_id,
+            "sha256": content_hash,
+        }
 
     def query(self, user_query: str, chat_history: str = "", callback: Optional[Callable] = None) -> Dict:
         pipeline_start = time.perf_counter()
@@ -772,7 +877,14 @@ class HybridRAGEngine:
         )
         llm_ms = round((time.perf_counter() - t_llm) * 1000, 1)
         total_ms = round((time.perf_counter() - pipeline_start) * 1000, 1)
-        citations = list(dict.fromkeys((chunk["source"], chunk["page"]) for chunk in top_chunks))
+        seen_citations = {}
+        for chunk in top_chunks:
+            key = (chunk["source"], chunk["page"], chunk.get("source_id"))
+            if key not in seen_citations:
+                entry = {"page": chunk["page"], "source": chunk["source"]}
+                if chunk.get("source_id"):
+                    entry["source_id"] = chunk["source_id"]
+                seen_citations[key] = entry
 
         self._emit(callback, "COMPLETED", {
             "prompt_tokens": prompt_tokens,
@@ -785,7 +897,7 @@ class HybridRAGEngine:
 
         return {
             "answer": answer,
-            "citations": [{"page": page, "source": source} for source, page in citations],
+            "citations": list(seen_citations.values()),
             "model_used": model_used,
             "tokens": {
                 "prompt": prompt_tokens,
