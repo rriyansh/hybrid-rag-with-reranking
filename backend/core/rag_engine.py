@@ -1,25 +1,28 @@
-"""Multi-model Hybrid RAG Engine (Qdrant + BM25 + FlashRank) with live SSE telemetry & disk persistence."""
+"""Multi-model Hybrid RAG Engine with automatic provider/embedding/reranker/storage failover."""
 import json
+import logging
 import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 import time
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 import tiktoken
-from flashrank import Ranker, RerankRequest
 from pypdf import PdfReader
 from qdrant_client import QdrantClient
 from qdrant_client.models import Distance, PointStruct, VectorParams
 
 try:
-    from .providers import ProviderRegistry
+    from .providers import ProviderRegistry, local_hash_embed
+    from .reranker import MultiTierReranker
     from .retrieval import build_keyword_index, keyword_hits
 except ImportError:
-    from providers import ProviderRegistry
+    from providers import ProviderRegistry, local_hash_embed
+    from reranker import MultiTierReranker
     from retrieval import build_keyword_index, keyword_hits
 
-VECTOR_DIMENSION = 1536
+log = logging.getLogger(__name__)
+VECTOR_DIMENSION = 384
 
 
 class PDFIndexError(ValueError):
@@ -47,19 +50,29 @@ class HybridRAGEngine:
         self.chat_provider = chat_provider
         self.llm_model = llm_model
         self.chat_base_url: Optional[str] = None
-        self.llm = self._build_client(chat_provider, llm_model)
+        self.llm = self._safe_build_client(chat_provider, llm_model)
 
         self.embedding_provider = embedding_provider
         self.embedding_model = embedding_model
         self.embedding_base_url: Optional[str] = None
-        self.embed_client = self._build_client(embedding_provider, embedding_model)
+        self.embed_client = self._safe_build_client(embedding_provider, embedding_model)
 
-        self.reranker = Ranker(model_name="ms-marco-MiniLM-L-12-v2")
+        self.reranker = MultiTierReranker(model_name="ms-marco-MiniLM-L-12-v2")
+
+        # Qdrant initialization with automatic fallback to :memory: if disk lock occurs
+        self.storage_mode = "memory"
         self.storage_dir = Path(storage_path) if storage_path and storage_path != ":memory:" else None
         if self.storage_dir:
-            self.storage_dir.mkdir(parents=True, exist_ok=True)
-            self.qdrant = QdrantClient(path=str(self.storage_dir / "qdrant"))
-            self.meta_file = self.storage_dir / "corpus_state.json"
+            try:
+                self.storage_dir.mkdir(parents=True, exist_ok=True)
+                self.qdrant = QdrantClient(path=str(self.storage_dir / "qdrant"))
+                self.meta_file = self.storage_dir / "corpus_state.json"
+                self.storage_mode = "disk"
+            except Exception as exc:
+                log.warning("Disk Qdrant unavailable (%s); swapping to :memory: mode.", exc)
+                self.qdrant = QdrantClient(":memory:")
+                self.meta_file = None
+                self.storage_mode = "memory"
         else:
             self.qdrant = QdrantClient(":memory:")
             self.meta_file = None
@@ -67,6 +80,7 @@ class HybridRAGEngine:
         self.collection_name = "enterprise_docs"
         self.vector_dimension: Optional[int] = None
         self.chunks_store: List[Dict] = []
+        self.chunk_vectors: Dict[int, List[float]] = {}
         self.indexed_files: List[str] = []
         self.bm25 = None
         self.tokenizer = tiktoken.get_encoding("cl100k_base")
@@ -74,21 +88,24 @@ class HybridRAGEngine:
         if not self._restore_state():
             self._init_collection(VECTOR_DIMENSION, lock_dimension=False)
 
-    def _build_client(
+    def _safe_build_client(
         self,
         provider: str,
         model: str,
         custom_base_url: Optional[str] = None,
         custom_api_key: Optional[str] = None,
     ):
-        endpoint = self.registry.resolve(
-            provider=provider,
-            model=model,
-            custom_base_url=custom_base_url,
-            custom_api_key=custom_api_key,
-        )
-        timeout = 180.0 if endpoint.is_local else 45.0
-        return self.registry.create_client(endpoint, timeout=timeout)
+        try:
+            endpoint = self.registry.resolve(
+                provider=provider,
+                model=model,
+                custom_base_url=custom_base_url,
+                custom_api_key=custom_api_key,
+            )
+            timeout = 180.0 if endpoint.is_local else 45.0
+            return self.registry.create_client(endpoint, timeout=timeout)
+        except Exception:
+            return None
 
     def configure_models(
         self,
@@ -123,18 +140,18 @@ class HybridRAGEngine:
                 "Reset the index before switching the embedding model so vector dimensions stay consistent."
             )
 
-        new_llm_client = self._build_client(next_chat_provider, next_llm_model, next_chat_url)
-        new_embed_client = self._build_client(next_embed_provider, next_embed_model, next_embed_url)
+        endpoint_chat = self.registry.resolve(next_chat_provider, next_llm_model, next_chat_url)
+        endpoint_embed = self.registry.resolve(next_embed_provider, next_embed_model, next_embed_url)
 
         self.chat_provider = next_chat_provider
         self.llm_model = next_llm_model
         self.chat_base_url = next_chat_url
-        self.llm = new_llm_client
+        self.llm = self.registry.create_client(endpoint_chat, timeout=180.0 if endpoint_chat.is_local else 45.0)
 
         self.embedding_provider = next_embed_provider
         self.embedding_model = next_embed_model
         self.embedding_base_url = next_embed_url
-        self.embed_client = new_embed_client
+        self.embed_client = self.registry.create_client(endpoint_embed, timeout=180.0 if endpoint_embed.is_local else 45.0)
 
         if embedding_changed:
             self.reset_index()
@@ -152,6 +169,8 @@ class HybridRAGEngine:
             "embedding_model": self.embedding_model,
             "embedding_base_url": self.embedding_base_url,
             "vector_dimension": self.vector_dimension,
+            "reranker_backend": self.reranker.active_backend,
+            "storage_mode": self.storage_mode,
         }
 
     def _init_collection(self, dimension: int, lock_dimension: bool = True):
@@ -209,27 +228,19 @@ class HybridRAGEngine:
             saved_embed_model = data.get("embedding_model")
             saved_embed_url = data.get("embedding_base_url")
             if saved_embed_provider and saved_embed_model:
-                try:
-                    self.embed_client = self._build_client(
-                        saved_embed_provider, saved_embed_model, saved_embed_url
-                    )
-                    self.embedding_provider = saved_embed_provider
-                    self.embedding_model = saved_embed_model
-                    self.embedding_base_url = saved_embed_url
-                except ValueError:
-                    return False
+                self.embedding_provider = saved_embed_provider
+                self.embedding_model = saved_embed_model
+                self.embedding_base_url = saved_embed_url
+                self.embed_client = self._safe_build_client(saved_embed_provider, saved_embed_model, saved_embed_url)
 
             saved_chat_provider = data.get("chat_provider")
             saved_llm_model = data.get("llm_model")
             saved_chat_url = data.get("chat_base_url")
             if saved_chat_provider and saved_llm_model:
-                try:
-                    self.llm = self._build_client(saved_chat_provider, saved_llm_model, saved_chat_url)
-                    self.chat_provider = saved_chat_provider
-                    self.llm_model = saved_llm_model
-                    self.chat_base_url = saved_chat_url
-                except ValueError:
-                    pass
+                self.chat_provider = saved_chat_provider
+                self.llm_model = saved_llm_model
+                self.chat_base_url = saved_chat_url
+                self.llm = self._safe_build_client(saved_chat_provider, saved_llm_model, saved_chat_url)
 
             self.chunks_store = chunks
             self.indexed_files = files
@@ -242,6 +253,7 @@ class HybridRAGEngine:
     def reset_index(self):
         self._init_collection(VECTOR_DIMENSION, lock_dimension=False)
         self.chunks_store = []
+        self.chunk_vectors = {}
         self.indexed_files = []
         self.bm25 = None
         if self.meta_file:
@@ -254,24 +266,120 @@ class HybridRAGEngine:
     def count_tokens(self, text: str) -> int:
         return len(self.tokenizer.encode_ordinary(text))
 
-    def _get_embeddings(self, texts: List[str]) -> List[List[float]]:
-        response = self.embed_client.embeddings.create(
-            input=texts,
-            model=self.embedding_model,
+    def _embed_with_failover(
+        self, texts: List[str], callback: Optional[Callable] = None
+    ) -> Tuple[List[List[float]], str, str, bool]:
+        """Tries primary embedding provider, then automatically swaps to live backups if needed."""
+        candidates = self.registry.build_failover_chain(
+            "embedding", self.embedding_provider, self.embedding_model
         )
-        items = sorted(response.data, key=lambda item: item.index)
-        if [item.index for item in items] != list(range(len(texts))):
-            raise RuntimeError("Embedding response indices did not match the requested text.")
-        if not items or not items[0].embedding:
-            raise RuntimeError("Embedding response returned an empty vector.")
+        last_error = None
 
-        first_dim = len(items[0].embedding)
+        for idx, (prov, mod) in enumerate(candidates):
+            swapped = idx > 0
+            try:
+                if prov == "local-fallback":
+                    dim = self.vector_dimension or VECTOR_DIMENSION
+                    vecs = local_hash_embed(texts, dim=dim)
+                else:
+                    client = (
+                        self.embed_client
+                        if (prov == self.embedding_provider and mod == self.embedding_model and self.embed_client)
+                        else self._safe_build_client(
+                            prov, mod, self.embedding_base_url if prov == self.embedding_provider else None
+                        )
+                    )
+                    if client is None:
+                        continue
+                    resp = client.embeddings.create(input=texts, model=mod)
+                    items = sorted(resp.data, key=lambda item: item.index)
+                    if not items or not items[0].embedding:
+                        raise RuntimeError("Empty embedding vector returned.")
+                    vecs = [item.embedding for item in items]
+
+                first_dim = len(vecs[0])
+                if self.vector_dimension is None:
+                    self._init_collection(first_dim, lock_dimension=True)
+                elif first_dim != self.vector_dimension:
+                    # Dimension mismatch with existing locked Qdrant index — skip to next candidate
+                    continue
+
+                if swapped:
+                    self.embedding_provider = prov
+                    self.embedding_model = mod
+                    self._emit(callback, "FAILOVER_SWAP", {
+                        "stage": "embedding",
+                        "swapped_to": f"{prov}/{mod}",
+                        "reason": str(last_error or "Primary unavailable"),
+                    })
+                return vecs, prov, mod, swapped
+            except Exception as exc:
+                last_error = exc
+                continue
+
+        # Ultimate safety net: deterministic hash matching locked dimension
+        dim = self.vector_dimension or VECTOR_DIMENSION
         if self.vector_dimension is None:
-            self._init_collection(first_dim, lock_dimension=True)
+            self._init_collection(dim, lock_dimension=True)
+        return local_hash_embed(texts, dim=dim), "local-fallback", f"deterministic-hash-{dim}d", True
 
-        if any(len(item.embedding) != self.vector_dimension for item in items):
-            raise RuntimeError("Embedding response used an unexpected vector dimension.")
-        return [item.embedding for item in items]
+    def _chat_with_failover(
+        self, messages: List[Dict[str, str]], top_chunks: List[Dict], callback: Optional[Callable] = None
+    ) -> Tuple[str, str, Optional[int], Optional[int], bool]:
+        """Tries primary LLM, then swaps across installed Ollama -> LM Studio -> Cloud -> Extractive."""
+        candidates = self.registry.build_failover_chain("chat", self.chat_provider, self.llm_model)
+        last_error = None
+
+        for idx, (prov, mod) in enumerate(candidates):
+            swapped = idx > 0
+            if prov == "local-fallback":
+                # Grounded extractive fallback when no LLM server is running
+                bullets = "\n".join(
+                    f"• [{c['source']} | Page {c['page']}]: {c['text']}"
+                    for c in top_chunks
+                )
+                answer = (
+                    "All LLM servers (Ollama/LM Studio/Cloud) were unreachable, so I swapped to "
+                    "Grounded Extractive Mode using your top reranked passages:\n\n" + bullets
+                )
+                if swapped:
+                    self._emit(callback, "FAILOVER_SWAP", {
+                        "stage": "llm",
+                        "swapped_to": "local-fallback/extractive-grounded-v1",
+                        "reason": str(last_error or "No LLM server reachable"),
+                    })
+                return answer, "local-fallback/extractive-grounded-v1", None, None, swapped
+
+            try:
+                client = (
+                    self.llm
+                    if (prov == self.chat_provider and mod == self.llm_model and self.llm)
+                    else self._safe_build_client(
+                        prov, mod, self.chat_base_url if prov == self.chat_provider else None
+                    )
+                )
+                if client is None:
+                    continue
+                resp = client.chat.completions.create(model=mod, messages=messages)
+                text = (resp.choices[0].message.content or "").strip()
+                if not text:
+                    raise RuntimeError("Empty completion returned.")
+                if swapped:
+                    self.chat_provider = prov
+                    self.llm_model = mod
+                    self._emit(callback, "FAILOVER_SWAP", {
+                        "stage": "llm",
+                        "swapped_to": f"{prov}/{mod}",
+                        "reason": str(last_error or "Primary LLM unavailable"),
+                    })
+                comp_tok = resp.usage.completion_tokens if resp.usage else None
+                tot_tok = resp.usage.total_tokens if resp.usage else None
+                return text, f"{prov}/{mod}", comp_tok, tot_tok, swapped
+            except Exception as exc:
+                last_error = exc
+                continue
+
+        raise RuntimeError("All chat providers failed.")
 
     def ingest_pdf(self, file_path: str, callback: Optional[Callable] = None):
         total_start = time.perf_counter()
@@ -293,6 +401,11 @@ class HybridRAGEngine:
 
         for page_num, page in enumerate(reader.pages, start=1):
             text = page.extract_text() or ""
+            if not text.strip():
+                try:
+                    text = page.extract_text(extraction_mode="layout") or ""
+                except Exception:
+                    text = ""
             words = text.split()
             chunk_size = 160
             overlap = 35
@@ -330,10 +443,19 @@ class HybridRAGEngine:
         bm25_ms = round((time.perf_counter() - t2) * 1000, 1)
 
         t1 = time.perf_counter()
-        vectors = []
+        vectors: List[List[float]] = []
+        used_prov = self.embedding_provider
+        used_mod = self.embedding_model
         for start in range(0, len(new_chunks), 64):
             batch = new_chunks[start:start + 64]
-            vectors.extend(self._get_embeddings([chunk["text"] for chunk in batch]))
+            batch_vecs, used_prov, used_mod, _ = self._embed_with_failover(
+                [chunk["text"] for chunk in batch], callback=callback
+            )
+            vectors.extend(batch_vecs)
+
+        for c, vec in zip(new_chunks, vectors):
+            self.chunk_vectors[c["id"]] = vec
+
         points = [
             PointStruct(id=c["id"], vector=vec, payload=c)
             for c, vec in zip(new_chunks, vectors)
@@ -344,8 +466,8 @@ class HybridRAGEngine:
 
         self._emit(callback, "EMBEDDING_DONE", {
             "chunks_embedded": len(new_chunks),
-            "provider": self.embedding_provider,
-            "model": self.embedding_model,
+            "provider": used_prov,
+            "model": used_mod,
             "vector_dim": active_dim,
             "duration_ms": embed_ms,
             "chunking_ms": chunk_ms,
@@ -387,29 +509,34 @@ class HybridRAGEngine:
             }
 
         standalone_query = user_query
-        if chat_history:
-            t_mem = time.perf_counter()
-            self._emit(callback, "MEMORY_CONTEXT", {"history_used": True})
-            rewrite_resp = self.llm.chat.completions.create(
-                model=self.llm_model,
-                messages=[
-                    {
-                        "role": "system",
-                        "content": "Rewrite the follow-up query into a standalone search query using the chat history. Return only the rewritten query.",
-                    },
-                    {"role": "user", "content": f"History:\n{chat_history}\n\nQuery: {user_query}"},
-                ],
-            )
-            rewrite = (rewrite_resp.choices[0].message.content or "").strip()
-            standalone_query = rewrite[:4_000] or user_query
-            self._emit(callback, "QUERY_REWRITTEN", {
-                "original": user_query,
-                "standalone": standalone_query,
-                "duration_ms": round((time.perf_counter() - t_mem) * 1000, 1),
-            })
+        if chat_history and self.llm:
+            try:
+                t_mem = time.perf_counter()
+                self._emit(callback, "MEMORY_CONTEXT", {"history_used": True})
+                rewrite_resp = self.llm.chat.completions.create(
+                    model=self.llm_model,
+                    messages=[
+                        {
+                            "role": "system",
+                            "content": "Rewrite the follow-up query into a standalone search query using the chat history. Return only the rewritten query.",
+                        },
+                        {"role": "user", "content": f"History:\n{chat_history}\n\nQuery: {user_query}"},
+                    ],
+                )
+                rewrite = (rewrite_resp.choices[0].message.content or "").strip()
+                standalone_query = rewrite[:4_000] or user_query
+                self._emit(callback, "QUERY_REWRITTEN", {
+                    "original": user_query,
+                    "standalone": standalone_query,
+                    "duration_ms": round((time.perf_counter() - t_mem) * 1000, 1),
+                })
+            except Exception:
+                standalone_query = user_query
 
         t_ret = time.perf_counter()
-        query_vec = self._get_embeddings([standalone_query])[0]
+        q_vecs, _, _, _ = self._embed_with_failover([standalone_query], callback=callback)
+        query_vec = q_vecs[0]
+
         if hasattr(self.qdrant, "query_points"):
             dense_hits = self.qdrant.query_points(
                 collection_name=self.collection_name,
@@ -423,11 +550,11 @@ class HybridRAGEngine:
                 limit=5,
             )
         dense_results = {hit.payload["id"]: hit.payload for hit in dense_hits}
+        dense_ranks = {hit.payload["id"]: rank for rank, hit in enumerate(dense_hits, start=1)}
 
-        sparse_results = {
-            self.chunks_store[i]["id"]: self.chunks_store[i]
-            for i in keyword_hits(self.bm25, standalone_query, limit=5)
-        }
+        bm25_indices = keyword_hits(self.bm25, standalone_query, limit=5)
+        sparse_results = {self.chunks_store[i]["id"]: self.chunks_store[i] for i in bm25_indices}
+        bm25_ranks = {self.chunks_store[i]["id"]: rank for rank, i in enumerate(bm25_indices, start=1)}
 
         combined = {**dense_results, **sparse_results}
         candidates = list(combined.values())
@@ -442,9 +569,21 @@ class HybridRAGEngine:
         })
 
         t_rerank = time.perf_counter()
-        passages = [{"id": c["id"], "text": c["text"], "meta": c} for c in candidates]
-        rerank_req = RerankRequest(query=standalone_query, passages=passages)
-        all_reranked = self.reranker.rerank(rerank_req) if passages else []
+        passages = [
+            {
+                "id": c["id"],
+                "text": c["text"],
+                "meta": {**c, "_vector": self.chunk_vectors.get(c["id"])},
+            }
+            for c in candidates
+        ]
+        all_reranked = self.reranker.rerank(
+            query=standalone_query,
+            passages=passages,
+            query_vector=query_vec,
+            dense_rank_map=dense_ranks,
+            bm25_rank_map=bm25_ranks,
+        )
         reranked = all_reranked[:3]
         rerank_ms = round((time.perf_counter() - t_rerank) * 1000, 1)
 
@@ -452,6 +591,7 @@ class HybridRAGEngine:
         top_ids = {c["id"] for c in top_chunks}
         self._emit(callback, "RERANKING_DONE", {
             "duration_ms": rerank_ms,
+            "reranker_backend": self.reranker.active_backend,
             "top_chunks": [
                 {
                     "id": item["meta"]["id"],
@@ -513,21 +653,16 @@ class HybridRAGEngine:
         })
 
         t_llm = time.perf_counter()
-        response = self.llm.chat.completions.create(
-            model=self.llm_model,
+        answer, model_used, completion_tokens, total_tokens, _ = self._chat_with_failover(
             messages=[
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
+            top_chunks=top_chunks,
+            callback=callback,
         )
         llm_ms = round((time.perf_counter() - t_llm) * 1000, 1)
         total_ms = round((time.perf_counter() - pipeline_start) * 1000, 1)
-
-        answer = (response.choices[0].message.content or "").strip()
-        if not answer:
-            raise RuntimeError("The model returned no answer text.")
-        completion_tokens = response.usage.completion_tokens if response.usage else None
-        total_tokens = response.usage.total_tokens if response.usage else None
         citations = list(dict.fromkeys((chunk["source"], chunk["page"]) for chunk in top_chunks))
 
         self._emit(callback, "COMPLETED", {
@@ -536,12 +671,13 @@ class HybridRAGEngine:
             "total_tokens": total_tokens,
             "llm_ms": llm_ms,
             "total_ms": total_ms,
+            "model_used": model_used,
         })
 
         return {
             "answer": answer,
             "citations": [{"page": page, "source": source} for source, page in citations],
-            "model_used": f"{self.chat_provider}/{self.llm_model}",
+            "model_used": model_used,
             "tokens": {
                 "prompt": prompt_tokens,
                 "completion": completion_tokens,
