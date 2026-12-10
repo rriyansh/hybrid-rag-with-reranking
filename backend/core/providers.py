@@ -1,4 +1,4 @@
-"""Unified AI provider registry and live local model discovery."""
+"""Unified AI provider registry and live local model discovery (Ollama, LM Studio, OpenAI, OpenRouter)."""
 from dataclasses import dataclass
 import json
 import os
@@ -13,8 +13,8 @@ SUPPORTED_PROVIDERS = ("ollama", "openai", "lmstudio", "openrouter", "custom")
 
 DEFAULT_MODELS: Dict[str, Dict[str, List[str]]] = {
     "ollama": {
-        "chat": ["llama3.2", "qwen3:8b", "gemma4", "mistral"],
-        "embedding": ["nomic-embed-text", "mxbai-embed-large", "all-minilm"],
+        "chat": ["llama3.2", "qwen3:8b", "gemma3:12b", "mistral"],
+        "embedding": ["nomic-embed-text", "qwen3-embedding:0.6b", "mxbai-embed-large", "bge-m3"],
     },
     "openai": {
         "chat": ["gpt-4o-mini", "gpt-4o", "gpt-4.1-mini"],
@@ -112,7 +112,7 @@ class ProviderRegistry:
         key = (custom_api_key or "local-key").strip()
         return ProviderEndpoint(kind, clean_model, base, key, is_local=True)
 
-    def create_client(self, endpoint: ProviderEndpoint, timeout: float = 60.0) -> OpenAI:
+    def create_client(self, endpoint: ProviderEndpoint, timeout: float = 120.0) -> OpenAI:
         kwargs = {
             "api_key": endpoint.api_key,
             "timeout": timeout,
