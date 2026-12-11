@@ -541,6 +541,35 @@
       cursor: pointer;
     }
 
+    .ocr-bar {
+      flex: 1 0 100%;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 10px;
+      border-radius: 8px;
+      background: #081311;
+      border: 1px solid #1f3c35;
+      font-size: 12px;
+      color: #cbd5e1;
+    }
+
+    .ocr-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .ocr-status-tag {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: #7dd3fc;
+    }
+
     .queue-hint {
       flex: 1 0 100%;
       margin: 0;
@@ -718,8 +747,14 @@
       color: #e2e8f0;
     }
 
+    .msg.no-evidence {
+      border-color: rgba(251, 191, 36, 0.45);
+      background: #141720;
+    }
+
     .msg.error {
       border-color: #ef4444;
+      background: #1f1116;
       color: #fecaca;
     }
 
@@ -809,7 +844,7 @@
         Multi-Engine Auto-Failover RAG Workbench
       </div>
       <h1>Hybrid RAG Motion Studio</h1>
-      <p>Real-time motion telemetry across PDF chunking, local Ollama / fallback embeddings, BM25 lexical fusion, and multi-tier reranking.</p>
+      <p>Real-time motion telemetry across PDF & local-OCR image chunking, Ollama / fallback embeddings, BM25 lexical fusion, and multi-tier reranking.</p>
     </div>
     <div class="badges">
       <span id="providerBadge" class="badge local"><span class="pulse-dot"></span>Detecting models…</span>
@@ -871,14 +906,21 @@
     <h2 class="section-title">1. Document Corpus & Query</h2>
 
     <form class="upload-box" id="uploadForm">
-      <input type="file" id="pdfFile" accept=".pdf,application/pdf" multiple />
+      <input type="file" id="pdfFile" accept=".pdf,application/pdf,.jpg,.jpeg,.png,image/jpeg,image/png" multiple />
+      <div class="ocr-bar">
+        <label class="ocr-toggle" for="enableOcrToggle">
+          <input type="checkbox" id="enableOcrToggle" checked />
+          Local OCR for JPG/PNG (images never leave this machine)
+        </label>
+        <span id="ocrStatusBadge" class="ocr-status-tag">Checking local OCR…</span>
+      </div>
       <div class="queue-controls">
         <button id="uploadBtn" class="btn-primary" type="submit" disabled>Index Queue</button>
         <button id="retryFailedBtn" class="btn-ghost" type="button" disabled>Retry Failed</button>
         <button id="cancelQueueBtn" class="btn-ghost" type="button" hidden>Cancel Remaining</button>
         <button id="clearFinishedBtn" class="btn-ghost" type="button" hidden>Clear Done/Skipped</button>
       </div>
-      <p class="queue-hint">Browser queue holds up to 1,000 PDFs without pre-loading file bytes into RAM. Server checks SHA-256 duplicates; per-file limits: 20 MiB, 200 pages, 3,000 chunks.</p>
+      <p class="queue-hint">Browser queue holds up to 1,000 PDFs or JPG/PNG images without pre-loading file bytes into RAM. Server checks SHA-256 duplicates; per-file limits: 20 MiB, 200 pages, 3,000 chunks.</p>
       <div id="queueSummary" class="queue-summary" hidden>
         <div id="queueSummaryText">0 / 0 processed</div>
         <div class="queue-progress"><div id="queueProgressFill" class="queue-progress-fill"></div></div>
@@ -901,7 +943,7 @@
     </form>
 
     <details class="library">
-      <summary id="libraryLabel">Indexed documents (0)</summary>
+      <summary id="libraryLabel">Indexed sources (0)</summary>
       <ul id="libraryList" hidden></ul>
       <div style="padding:0 12px 10px;display:flex;gap:8px;">
         <button id="refreshBtn" class="btn-ghost" type="button">Refresh</button>
@@ -910,18 +952,18 @@
     </details>
 
     <div id="chat-box" role="log" tabindex="0">
-      <div class="msg bot" id="welcomeMessage">Upload a PDF above and watch the real-time neural pipeline on the right. If any provider or reranker is unavailable, the engine automatically swaps to the next healthy tier.</div>
+      <div class="msg bot" id="welcomeMessage">Upload a PDF or JPG/PNG image above and watch the real-time neural pipeline on the right. Answers stay grounded in your indexed sources and cite PDFs by page and images by filename.</div>
     </div>
 
     <div class="prompt-bar">
       <span>Quick prompts:</span>
-      <button type="button" class="btn-ghost" data-prompt="Summarize the key findings in the indexed documents.">Summarize</button>
+      <button type="button" class="btn-ghost" data-prompt="Summarize the key findings in the indexed sources.">Summarize</button>
       <button type="button" class="btn-ghost" data-prompt="List the main technical concepts and definitions.">Key concepts</button>
       <button type="button" class="btn-ghost" data-prompt="What conclusions or recommendations are supported by the text?">Conclusions</button>
     </div>
 
     <form class="input-row" onsubmit="event.preventDefault(); askQuery()">
-      <input type="text" id="queryInput" maxlength="4000" placeholder="Ask a question about your PDFs…" required />
+      <input type="text" id="queryInput" maxlength="4000" placeholder="Ask a grounded question about your PDFs or images…" required />
       <button id="sendBtn" class="btn-primary" type="submit">Ask</button>
     </form>
     <p id="feedback" class="feedback" role="status"></p>
@@ -935,7 +977,7 @@
         <h2 class="section-title">2. Live Neural Pipeline</h2>
       </div>
       <div style="display:flex;gap:8px;align-items:center;">
-        <span id="liveTicker" class="live-ticker">IDLE · Ready for PDF or Query</span>
+        <span id="liveTicker" class="live-ticker">IDLE · Ready for PDF, Image, or Query</span>
         <button id="replayBtn" class="btn-ghost" type="button" disabled>Replay Flow</button>
       </div>
     </div>
@@ -960,7 +1002,7 @@
 
           <g id="node-ingest" class="node-group" style="--node-color:#38bdf8;" transform="translate(20, 120)">
             <rect class="node-box" width="165" height="100" rx="12" />
-            <text class="node-title" x="14" y="26">01. PDF Chunker</text>
+            <text class="node-title" x="14" y="26">01. Source Chunker</text>
             <text id="sub-ingest" class="node-sub" x="14" y="48">160w sliding window</text>
             <text id="ms-ingest" class="node-ms" x="14" y="84">-- ms</text>
           </g>
@@ -1167,7 +1209,7 @@
         const top = document.createElement("div");
         top.className = "cand-top";
         const left = document.createElement("span");
-        left.textContent = `${cand.source} · p.${cand.page}`;
+        left.textContent = cand.page != null ? `${cand.source} · p.${cand.page}` : `${cand.source} · Image`;
         const right = document.createElement("span");
         right.innerHTML = `<span class="cand-tag">${cand.channel || "hybrid"}</span> <strong>${Number(cand.score).toFixed(3)}</strong>`;
         top.append(left, right);
@@ -1198,11 +1240,22 @@
       } else if (ev.step === "INGESTION_START") {
         resetVisualPipeline();
         activateNode("node-ingest");
-        ticker.textContent = `INGESTING · ${ev.data.file} (${ev.data.total_pages} pages)`;
-        document.getElementById("sub-ingest").textContent = `${ev.data.total_pages} pages`;
+        if (ev.data.source_type === "image") {
+          ticker.textContent = `INGESTING IMAGE · ${ev.data.file} (local OCR: ${ev.data.ocr_backend || "local"})`;
+          document.getElementById("sub-ingest").textContent = `Image OCR (${ev.data.ocr_backend || "local"})`;
+        } else {
+          ticker.textContent = `INGESTING · ${ev.data.file} (${ev.data.total_pages} pages)`;
+          document.getElementById("sub-ingest").textContent = `${ev.data.total_pages} pages`;
+        }
+      } else if (ev.step === "OCR_DONE") {
+        activateNode("node-ingest");
+        document.getElementById("sub-ingest").textContent = `OCR: ${ev.data.characters} chars (${ev.data.ocr_backend})`;
+        ticker.textContent = `OCR COMPLETE · ${ev.data.characters} chars extracted locally`;
       } else if (ev.step === "CHUNKING") {
         activateNode("node-ingest");
-        document.getElementById("sub-ingest").textContent = `Chunk #${ev.data.chunk_id} · p.${ev.data.page}`;
+        document.getElementById("sub-ingest").textContent = ev.data.page != null
+          ? `Chunk #${ev.data.chunk_id} · p.${ev.data.page}`
+          : `Chunk #${ev.data.chunk_id} · Image`;
         if (ev.data.chunk_id % 2 === 0) {
           spawnBurst("path-ingest-dense", "#38bdf8", 2);
           spawnBurst("path-ingest-bm25", "#f472b6", 2);
@@ -1224,7 +1277,7 @@
         document.getElementById("sub-bm25").textContent = `${ev.data.total_indexed_chunks} chunks indexed`;
         ticker.textContent = `READY · ${ev.data.total_indexed_chunks} chunks in ${ev.data.total_pipeline_ms} ms`;
       } else if (ev.step === "INDEXING_SKIPPED") {
-        ticker.textContent = `SKIPPED · Duplicate of ${ev.data.duplicate_of || "existing document"}`;
+        ticker.textContent = `SKIPPED · Duplicate of ${ev.data.duplicate_of || "existing source"}`;
       } else if (ev.step === "HYBRID_RETRIEVAL") {
         resetVisualPipeline();
         activateNode("node-hybrid");
@@ -1251,13 +1304,18 @@
         ticker.textContent = `GENERATING · ${ev.data.model} (${ev.data.prompt_tokens} prompt tok)`;
       } else if (ev.step === "COMPLETED") {
         if (ev.data.mode === "no_evidence" || ev.data.mode === "greeting") {
-          ticker.textContent = ev.data.mode === "no_evidence" ? "NO MATCHING PASSAGES" : "READY";
+          markNodeDone("node-llm");
+          ticker.textContent = ev.data.mode === "no_evidence" ? "NO VERIFIED EVIDENCE IN SOURCES" : "READY";
           return;
         }
         markNodeDone("node-llm");
         if (ev.data.model_used) document.getElementById("sub-llm").textContent = ev.data.model_used;
         document.getElementById("ms-llm").textContent = `${ev.data.llm_ms ?? 0} ms · ${ev.data.total_tokens ?? 0} tok`;
         ticker.textContent = `COMPLETE · Total ${ev.data.total_ms ?? 0} ms`;
+      } else if (ev.step === "ERROR") {
+        ticker.textContent = ev.data.error_type === "provider_error"
+          ? "PROVIDER ERROR · Check model or failover"
+          : "VALIDATION / INDEXING ERROR";
       }
     }
 
@@ -1278,6 +1336,20 @@
     const customBaseUrlEl = document.getElementById("customBaseUrl");
     const runtimeNote = document.getElementById("runtimeNote");
     const feedback = document.getElementById("feedback");
+    const enableOcrToggleEl = document.getElementById("enableOcrToggle");
+    const ocrStatusBadgeEl = document.getElementById("ocrStatusBadge");
+
+    function updateOcrUi(ocr) {
+      if (!ocr || typeof ocr !== "object") return;
+      if (typeof ocr.enabled === "boolean") enableOcrToggleEl.checked = ocr.enabled;
+      if (ocr.available) {
+        ocrStatusBadgeEl.textContent = `Local OCR: ${ocr.backend} (offline)`;
+        ocrStatusBadgeEl.style.color = "#6ee7b7";
+      } else {
+        ocrStatusBadgeEl.textContent = "Local OCR: not installed (install tesseract or rapidocr)";
+        ocrStatusBadgeEl.style.color = "#fbbf24";
+      }
+    }
 
     function appendLog(step, data, cls = "") {
       const box = document.getElementById("logs");
@@ -1350,6 +1422,7 @@
         if (active.embedding_provider) embedProviderEl.value = active.embedding_provider;
         if (active.embedding_model) embedModelEl.value = active.embedding_model;
         updateModelSuggestions();
+        updateOcrUi(data.ocr || active.ocr);
 
         const locked = Boolean(data.embedding_locked);
         embedProviderEl.disabled = isProcessing || locked;
@@ -1373,8 +1446,8 @@
         const statusLine = ollama.available
           ? `Ollama online (${ollama.installed_models?.length || 0} models detected) · Auto-failover armed`
           : "Ollama offline (auto-failover armed: will swap to LM Studio / Cloud / Built-in offline fallback)";
-        runtimeNote.textContent = `${statusLine}${locked ? " · Embedding locked while PDFs are indexed (Reset Index to switch)." : ""}`;
-        if (announce) feedback.textContent = "Scanned local Ollama and failover providers.";
+        runtimeNote.textContent = `${statusLine}${locked ? " · Embedding locked while sources are indexed (Reset Index to switch)." : ""}`;
+        if (announce) feedback.textContent = "Scanned local Ollama, OCR, and failover providers.";
       } catch {
         runtimeNote.textContent = "Backend unreachable. Start uvicorn on port 8000.";
       }
@@ -1395,6 +1468,7 @@
             embedding_provider: embedProviderEl.value,
             embedding_model: embedModelEl.value.trim(),
             embedding_base_url: embedProviderEl.value === "custom" ? customUrl : null,
+            local_ocr_enabled: enableOcrToggleEl.checked,
           }),
         });
         await loadModels(false);
@@ -1438,10 +1512,10 @@
       cancelBtn.textContent = cancelRequested ? "Stopping after current…" : "Cancel Remaining";
     }
 
-    function addMessage(kind, text, metaEl = null, isErr = false) {
+    function addMessage(kind, text, metaEl = null, tone = "") {
       const box = document.getElementById("chat-box");
       const msg = document.createElement("div");
-      msg.className = `msg ${kind}${isErr ? " error" : ""}`;
+      msg.className = `msg ${kind}${tone ? ` ${tone}` : ""}`;
       msg.textContent = text;
       if (metaEl) msg.append(metaEl);
       box.append(msg);
@@ -1543,11 +1617,11 @@
 
     function enqueueFiles(files) {
       let added = 0;
-      let ignoredNonPdf = 0;
+      let ignoredUnsupported = 0;
       let capped = 0;
       for (const file of files) {
-        if (!/\.pdf$/i.test(file.name)) {
-          ignoredNonPdf++;
+        if (!/\.(pdf|jpe?g|png)$/i.test(file.name)) {
+          ignoredUnsupported++;
           continue;
         }
         if (queueItems.length >= MAX_QUEUE_FILES) {
@@ -1565,8 +1639,8 @@
         added++;
       }
       const notes = [];
-      if (added) notes.push(`Added ${added} PDF(s) to queue.`);
-      if (ignoredNonPdf) notes.push(`Ignored ${ignoredNonPdf} non-PDF file(s).`);
+      if (added) notes.push(`Added ${added} file(s) to queue.`);
+      if (ignoredUnsupported) notes.push(`Ignored ${ignoredUnsupported} unsupported file(s) (use PDF, JPG, or PNG).`);
       if (capped) notes.push(`Queue cap (${MAX_QUEUE_FILES} files) reached; ${capped} file(s) not added.`);
       if (notes.length) feedback.textContent = notes.join(" ");
       if (added && queueFilter === "all") {
@@ -1635,7 +1709,7 @@
       if (!pending.length) return;
       activeQueueRun = true;
       cancelRequested = false;
-      setBusy(true, "Indexing PDF queue…");
+      setBusy(true, "Indexing upload queue…");
       lastTraceEvents = [];
 
       for (const item of pending) {
@@ -1647,11 +1721,12 @@
           if (idx !== -1) queuePage = Math.floor(idx / QUEUE_PAGE_SIZE) + 1;
         }
         item.state = "uploading";
-        item.statusText = "Uploading PDF…";
+        item.statusText = "Uploading file…";
         renderQueue();
 
         const fd = new FormData();
         fd.append("file", item.file);
+        fd.append("enable_ocr", enableOcrToggleEl.checked ? "true" : "false");
         let skippedDetail = null;
         let indexedLabel = null;
         try {
@@ -1663,11 +1738,19 @@
             if (ev.step === "ERROR") throw new Error(ev.data.message);
             if (ev.step === "INGESTION_START") {
               item.state = "indexing";
-              item.statusText = `Indexing (${ev.data.total_pages} pages)…`;
+              item.statusText = ev.data.source_type === "image"
+                ? `Running local OCR (${ev.data.ocr_backend || "local"})…`
+                : `Indexing (${ev.data.total_pages} pages)…`;
+              renderQueue();
+            } else if (ev.step === "OCR_DONE") {
+              item.state = "indexing";
+              item.statusText = `OCR extracted ${ev.data.characters} chars · chunking…`;
               renderQueue();
             } else if (ev.step === "CHUNKING") {
               item.state = "indexing";
-              item.statusText = `Indexing p.${ev.data.page}/${ev.data.total_pages} · chunk #${ev.data.chunk_id + 1}`;
+              item.statusText = ev.data.page != null
+                ? `Indexing p.${ev.data.page}/${ev.data.total_pages} · chunk #${ev.data.chunk_id + 1}`
+                : `Indexing image · chunk #${ev.data.chunk_id + 1}`;
               renderQueue();
             } else if (ev.step === "EMBEDDING_DONE") {
               item.state = "indexing";
@@ -1726,19 +1809,21 @@
         const sources = Array.isArray(data.sources) ? data.sources : [];
         const chunks = data.total_chunks || 0;
         emptyIndex = chunks === 0;
+        updateOcrUi(data.ocr);
 
         const badge = document.getElementById("statusBadge");
         badge.className = `badge${chunks > 0 ? " ready" : ""}`;
-        badge.innerHTML = `<span class="pulse-dot"></span>${chunks} chunks · ${files.length} PDF(s)`;
+        badge.innerHTML = `<span class="pulse-dot"></span>${chunks} chunks · ${files.length} source(s)`;
 
-        document.getElementById("libraryLabel").textContent = `Indexed documents (${files.length})`;
+        document.getElementById("libraryLabel").textContent = `Indexed sources (${files.length})`;
         const libList = document.getElementById("libraryList");
         if (sources.length) {
           libList.replaceChildren(...sources.map(rec => {
             const li = document.createElement("li");
             const idTag = rec.source_id ? ` [${rec.source_id}]` : "";
+            const kindTag = rec.source_type === "image" ? " · Image OCR" : "";
             const origTag = rec.filename && rec.filename !== rec.source ? ` (uploaded as ${rec.filename})` : "";
-            li.textContent = `${rec.source}${idTag}${origTag}`;
+            li.textContent = `${rec.source}${idTag}${kindTag}${origTag}`;
             return li;
           }));
         } else {
@@ -1787,28 +1872,39 @@
 
         document.getElementById("replayBtn").disabled = !lastTraceEvents.length;
         if (finalPayload) {
+          const isNoEvidence = finalPayload.status === "no_evidence";
           const meta = document.createElement("div");
           meta.className = "msg-meta";
           const lat = finalPayload.latency_ms?.total ? ` · ${finalPayload.latency_ms.total} ms` : "";
           const model = finalPayload.model_used ? ` · ${finalPayload.model_used}` : "";
-          meta.textContent = `Evidence citations${model}${lat}`;
-          if (Array.isArray(finalPayload.citations) && finalPayload.citations.length) {
+          meta.textContent = isNoEvidence
+            ? `Unverified in indexed sources${model}${lat}`
+            : `Evidence citations${model}${lat}`;
+          if (!isNoEvidence && Array.isArray(finalPayload.citations) && finalPayload.citations.length) {
             const ul = document.createElement("ul");
             ul.className = "sources";
             for (const c of finalPayload.citations) {
               const li = document.createElement("li");
               li.className = "source-ref";
-              li.textContent = `${c.source} · Page ${c.page}`;
+              li.textContent = c.page != null ? `${c.source} · Page ${c.page}` : `${c.source} · Image`;
               ul.append(li);
             }
             meta.append(ul);
           }
-          addMessage("bot", finalPayload.answer || "No answer returned.", meta);
+          addMessage(
+            "bot",
+            finalPayload.answer || "No answer returned.",
+            meta,
+            isNoEvidence ? "no-evidence" : ""
+          );
         }
         await loadModels(false);
         setBusy(false, "Pipeline complete.");
       } catch (err) {
-        addMessage("bot", err.message, null, true);
+        const errMeta = document.createElement("div");
+        errMeta.className = "msg-meta";
+        errMeta.textContent = "Provider / Pipeline Error";
+        addMessage("bot", err.message, errMeta, "error");
         setBusy(false, err.message);
       }
     }
@@ -1837,9 +1933,9 @@
         document.getElementById("failoverBanner").hidden = true;
         document.getElementById("logs").replaceChildren();
         document.getElementById("candidateList").innerHTML =
-          `<div style="font-size:12px;color:#64748b;padding:12px 4px;">Index cleared. Upload a PDF to begin.</div>`;
+          `<div style="font-size:12px;color:#64748b;padding:12px 4px;">Index cleared. Upload a PDF or image to begin.</div>`;
         document.getElementById("chat-box").innerHTML =
-          `<div class="msg bot">Index cleared. You can now switch embedding models or upload a new PDF.</div>`;
+          `<div class="msg bot">Index cleared. You can now switch embedding models or upload new PDFs and images.</div>`;
         await syncStatus();
         await loadModels(false);
         setBusy(false, "Index reset complete.");
