@@ -19,14 +19,16 @@ from pypdf.errors import PdfReadError
 
 try:
     from .core.memory import ConversationMemory
+    from .core.ocr import LocalOCRError, detect_local_ocr
     from .core.providers import ProviderRegistry
     from .core.rag_engine import HybridRAGEngine, MAX_CHUNKS_PER_PDF, MAX_PAGES_PER_PDF, PDFIndexError
-    from .core.uploads import MAX_PDF_BYTES, UploadError, staged_pdf
+    from .core.uploads import MAX_PDF_BYTES, SUPPORTED_EXTENSIONS, UploadError, staged_upload
 except ImportError:
     from core.memory import ConversationMemory
+    from core.ocr import LocalOCRError, detect_local_ocr
     from core.providers import ProviderRegistry
     from core.rag_engine import HybridRAGEngine, MAX_CHUNKS_PER_PDF, MAX_PAGES_PER_PDF, PDFIndexError
-    from core.uploads import MAX_PDF_BYTES, UploadError, staged_pdf
+    from core.uploads import MAX_PDF_BYTES, SUPPORTED_EXTENSIONS, UploadError, staged_upload
 
 BASE_DIR = Path(__file__).resolve().parent
 ROOT_DIR = BASE_DIR.parent
@@ -108,6 +110,7 @@ class ModelConfigRequest(BaseModel):
     embedding_model: Optional[str] = Field(default=None, max_length=160)
     embedding_base_url: Optional[str] = Field(default=None, max_length=256)
     force_reset: bool = False
+    local_ocr_enabled: Optional[bool] = None
 
 
 @app.get("/favicon.ico", include_in_schema=False)
@@ -122,6 +125,17 @@ def serve_ui():
     return {"status": "Backend running", "docs": "/docs"}
 
 
+def _ocr_info() -> dict:
+    getter = getattr(engine, "get_ocr_status", None)
+    if callable(getter):
+        info = getter()
+        if isinstance(info, dict):
+            return info
+    base = detect_local_ocr().to_dict()
+    base["enabled"] = bool(getattr(engine, "local_ocr_enabled", True))
+    return base
+
+
 @app.get("/models")
 def list_models():
     catalog = registry.discover_catalog()
@@ -129,6 +143,7 @@ def list_models():
         **catalog,
         "active": engine.get_model_config(),
         "embedding_locked": len(engine.chunks_store) > 0,
+        "ocr": _ocr_info(),
     })
 
 
@@ -149,6 +164,8 @@ def get_status():
         "storage_mode": raw_storage if isinstance(raw_storage, str) else "memory",
         "busy": operation.locked(),
         "sources": list(getattr(engine, "source_records", [])),
+        "ocr": _ocr_info(),
+        "supported_extensions": sorted(SUPPORTED_EXTENSIONS),
         "limits": {
             "max_pdf_bytes": MAX_PDF_BYTES,
             "max_pages_per_pdf": MAX_PAGES_PER_PDF,
@@ -162,15 +179,22 @@ def update_model_config(payload: ModelConfigRequest):
     def apply():
         global history_scope
         had_chunks = len(engine.chunks_store) > 0
-        updated = engine.configure_models(
-            chat_provider=payload.chat_provider,
-            llm_model=payload.llm_model,
-            chat_base_url=payload.chat_base_url,
-            embedding_provider=payload.embedding_provider,
-            embedding_model=payload.embedding_model,
-            embedding_base_url=payload.embedding_base_url,
-            force_reset=payload.force_reset,
-        )
+        kwargs = {
+            "chat_provider": payload.chat_provider,
+            "llm_model": payload.llm_model,
+            "chat_base_url": payload.chat_base_url,
+            "embedding_provider": payload.embedding_provider,
+            "embedding_model": payload.embedding_model,
+            "embedding_base_url": payload.embedding_base_url,
+            "force_reset": payload.force_reset,
+        }
+        try:
+            params = inspect.signature(engine.configure_models).parameters
+            if "local_ocr_enabled" in params:
+                kwargs["local_ocr_enabled"] = payload.local_ocr_enabled
+        except (TypeError, ValueError):
+            pass
+        updated = engine.configure_models(**kwargs)
         if had_chunks and len(engine.chunks_store) == 0:
             history_scope = uuid4().hex
         return {"status": "updated", "active": updated}
@@ -183,26 +207,31 @@ def acquire_operation():
         raise HTTPException(409, "Another workspace operation is in progress. Try again shortly.")
 
 
-def public_error(error):
+def classify_error(error) -> tuple[int, str, str]:
     if isinstance(error, (UploadError, ValueError)) and not isinstance(error, PdfReadError):
         status = getattr(error, "status_code", 422)
-        return status, str(error)
-    if isinstance(error, PDFIndexError):
-        return 422, str(error)
+        return status, str(error), "validation_error"
+    if isinstance(error, (PDFIndexError, LocalOCRError)):
+        return 422, str(error), "validation_error"
     if isinstance(error, PdfReadError):
-        return 422, "This PDF could not be read. Try exporting a fresh copy."
+        return 422, "This PDF could not be read. Try exporting a fresh copy.", "validation_error"
     if isinstance(error, AuthenticationError):
-        return 502, "The provider rejected the API key. Check your .env or switch to local Ollama."
+        return 502, "The provider rejected the API key. Check your .env or switch to local Ollama.", "provider_error"
     if isinstance(error, NotFoundError):
-        return 422, "Model not found on provider. Run 'ollama pull <model>' or choose an installed model."
+        return 422, "Model not found on provider. Run 'ollama pull <model>' or choose an installed model.", "provider_error"
     if isinstance(error, RateLimitError):
-        return 503, "Provider rate limit exceeded. Switch to local Ollama."
+        return 503, "Provider rate limit exceeded. Switch to local Ollama.", "provider_error"
     if isinstance(error, APIConnectionError):
-        return 503, "Cannot reach AI provider. Start Ollama and try again."
+        return 503, "Cannot reach AI provider. Start Ollama and try again.", "provider_error"
     if isinstance(error, APIStatusError):
-        return 502, f"Model provider returned HTTP {error.status_code}."
+        return 502, f"Model provider returned HTTP {error.status_code}.", "provider_error"
     log.error("Workspace operation failed: %s", type(error).__name__)
-    return 500, "The workspace could not complete the request. Check the server log and try again."
+    return 500, "The workspace could not complete the request. Check the server log and try again.", "provider_error"
+
+
+def public_error(error):
+    code, message, _ = classify_error(error)
+    return code, message
 
 
 def run_operation(action):
@@ -228,8 +257,8 @@ def stream_operation(action, terminal, fallback=None):
         try:
             result = action(events.put)
         except Exception as error:
-            code, message = public_error(error)
-            send("ERROR", {"message": message, "status": code})
+            code, message, error_type = classify_error(error)
+            send("ERROR", {"message": message, "status": code, "error_type": error_type})
         finally:
             operation.release()
             send(terminal, result if result is not None else fallback or {})
@@ -259,8 +288,8 @@ def stream_operation(action, terminal, fallback=None):
 
 def stage_upload(file):
     if file.size is not None and file.size > MAX_PDF_BYTES:
-        raise HTTPException(413, "PDFs must be 20 MiB or smaller.")
-    return staged_pdf(file.filename or "", file.file)
+        raise HTTPException(413, "Files must be 20 MiB or smaller.")
+    return staged_upload(file.filename or "", file.file)
 
 
 def validate_query(query):
@@ -294,35 +323,38 @@ def reset_system(session_id: str = Form("default", max_length=128)):
     return run_operation(reset)
 
 
-def invoke_ingest(path, callback=None):
+def invoke_ingest(path, callback=None, enable_ocr: bool = True):
     sha256 = getattr(path, "sha256", None)
-    fn = engine.ingest_pdf
+    kind = getattr(path, "kind", "pdf")
+    fn = engine.ingest_image if kind == "image" else engine.ingest_pdf
     side_effect = getattr(fn, "side_effect", None)
     target = side_effect if callable(side_effect) else fn
     try:
         params = inspect.signature(target).parameters
-        supports_hash = "content_sha256" in params or any(
-            param.kind == inspect.Parameter.VAR_KEYWORD for param in params.values()
-        )
+        has_var_kw = any(param.kind == inspect.Parameter.VAR_KEYWORD for param in params.values())
+        supports_hash = "content_sha256" in params or has_var_kw
+        supports_ocr = kind == "image" and ("enable_ocr" in params or has_var_kw)
     except (TypeError, ValueError):
         supports_hash = False
+        supports_ocr = False
 
-    if supports_hash and sha256:
-        if callback is not None:
-            return fn(str(path), callback=callback, content_sha256=sha256)
-        return fn(str(path), content_sha256=sha256)
+    kwargs = {}
     if callback is not None:
-        return fn(str(path), callback=callback)
-    return fn(str(path))
+        kwargs["callback"] = callback
+    if supports_hash and sha256:
+        kwargs["content_sha256"] = sha256
+    if supports_ocr:
+        kwargs["enable_ocr"] = enable_ocr
+    return fn(str(path), **kwargs)
 
 
 @app.post("/upload")
-def upload_standard(file: UploadFile = File(...)):
+def upload_standard(file: UploadFile = File(...), enable_ocr: bool = Form(True)):
     source = stage_upload(file)
 
     def index():
         with source as path:
-            outcome = invoke_ingest(path)
+            outcome = invoke_ingest(path, enable_ocr=enable_ocr)
             if isinstance(outcome, dict) and outcome.get("status") == "skipped":
                 return {
                     "status": "skipped",
@@ -335,6 +367,8 @@ def upload_standard(file: UploadFile = File(...)):
                 result = {"status": "indexed", "file": outcome["source"]}
                 if outcome.get("source_id"):
                     result["source_id"] = outcome["source_id"]
+                if outcome.get("source_type"):
+                    result["source_type"] = outcome["source_type"]
                 if outcome.get("sha256"):
                     result["sha256"] = outcome["sha256"]
                 return result
@@ -350,7 +384,7 @@ def ask_standard(query: str = Form(...), session_id: str = Form("default", max_l
 
 
 @app.post("/stream/upload")
-def stream_upload(file: UploadFile = File(...)):
+def stream_upload(file: UploadFile = File(...), enable_ocr: bool = Form(True)):
     source = stage_upload(file)
     try:
         path = source.__enter__()
@@ -359,7 +393,7 @@ def stream_upload(file: UploadFile = File(...)):
 
     def index(callback):
         try:
-            outcome = invoke_ingest(path, callback=callback)
+            outcome = invoke_ingest(path, callback=callback, enable_ocr=enable_ocr)
             if isinstance(outcome, dict):
                 return outcome
         finally:
