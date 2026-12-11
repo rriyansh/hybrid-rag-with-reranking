@@ -8,7 +8,7 @@ from unittest.mock import Mock
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
-from backend.core.rag_engine import HybridRAGEngine
+from backend.core.rag_engine import HybridRAGEngine, PDFIndexError
 
 
 def write_text_pdf(target: Path, text: str) -> Path:
@@ -84,6 +84,7 @@ class RagEngineTest(TestCase):
         result = engine.query("unknown phrase", callback=events.append)
 
         self.assertEqual(result["citations"], [])
+        self.assertIn("I can’t verify that from the sources I found", result["answer"])
         self.assertIn("No matching passages", result["answer"])
         self.assertEqual([event["step"] for event in events], ["HYBRID_RETRIEVAL", "COMPLETED"])
         self.assertEqual(events[-1]["data"]["mode"], "no_evidence")
@@ -160,7 +161,6 @@ class RagEngineTest(TestCase):
             self.assertEqual(after_reset["source"], "policy-copy.pdf")
             reopened.close()
 
-            # Legacy index without indexed_hashes must still load without inventing hashes
             state_file = storage / "corpus_state.json"
             legacy = json.loads(state_file.read_text(encoding="utf-8"))
             legacy.pop("indexed_hashes", None)
@@ -171,3 +171,86 @@ class RagEngineTest(TestCase):
             self.assertEqual(legacy_engine.indexed_files, ["policy-copy.pdf"])
             self.assertEqual(legacy_engine.indexed_hashes, {})
             legacy_engine.close()
+
+    def test_indexes_image_with_local_ocr_and_cites_by_filename_without_fake_page(self):
+        with TemporaryDirectory() as tmp:
+            png_path = Path(tmp) / "invoice_scan.png"
+            png_path.write_bytes(b"\x89PNG\r\n\x1a\nfake-png-payload")
+
+            ocr_calls = []
+
+            def fake_local_ocr(path: str) -> str:
+                ocr_calls.append(path)
+                return "Invoice #8841\nTotal payable: $1,250.00 due October 15."
+
+            engine = HybridRAGEngine(
+                embedding_provider="local-fallback",
+                chat_provider="local-fallback",
+                ocr_fn=fake_local_ocr,
+            )
+            events = []
+            out = engine.ingest_image(str(png_path), callback=events.append)
+
+            self.assertEqual(out["status"], "indexed")
+            self.assertEqual(out["source"], "invoice_scan.png")
+            self.assertEqual(out["source_type"], "image")
+            self.assertEqual(len(ocr_calls), 1)
+            self.assertIn("OCR_DONE", [ev["step"] for ev in events])
+
+            # Duplicate image bytes under another name must be skipped
+            dup_jpg = Path(tmp) / "invoice_copy.jpg"
+            dup_jpg.write_bytes(png_path.read_bytes())
+            dup_out = engine.ingest_image(str(dup_jpg))
+            self.assertEqual(dup_out["status"], "skipped")
+            self.assertEqual(dup_out["duplicate_of"], "invoice_scan.png")
+
+            res = engine.query("What is the total payable on invoice 8841?")
+            self.assertIn("[invoice_scan.png]:", res["answer"])
+            self.assertNotIn("Page 1", res["answer"])
+            self.assertEqual(len(res["citations"]), 1)
+            self.assertEqual(res["citations"][0]["source"], "invoice_scan.png")
+            self.assertEqual(res["citations"][0]["source_type"], "image")
+            self.assertNotIn("page", res["citations"][0])
+
+    def test_rejects_image_when_local_ocr_disabled_and_clears_citations_when_unverified(self):
+        with TemporaryDirectory() as tmp:
+            jpg_path = Path(tmp) / "whiteboard.jpg"
+            jpg_path.write_bytes(b"\xff\xd8\xff\xe0fake-jpeg-payload")
+
+            engine = HybridRAGEngine(
+                embedding_provider="local-fallback",
+                chat_provider="local-fallback",
+                local_ocr_enabled=False,
+                ocr_fn=lambda _p: "Sprint roadmap notes",
+            )
+            with self.assertRaisesRegex(PDFIndexError, "Local OCR is turned off"):
+                engine.ingest_image(str(jpg_path))
+
+            enabled_out = engine.ingest_image(str(jpg_path), enable_ocr=True)
+            self.assertEqual(enabled_out["status"], "indexed")
+
+            # Simulate an LLM confirming the retrieved context cannot verify the question
+            engine.chat_provider = "custom"
+            engine.llm_model = "mock-llm"
+            engine.llm = SimpleNamespace(
+                chat=SimpleNamespace(
+                    completions=SimpleNamespace(
+                        create=Mock(
+                            return_value=SimpleNamespace(
+                                choices=[
+                                    SimpleNamespace(
+                                        message=SimpleNamespace(
+                                            content="I can’t verify that from the sources I found."
+                                        )
+                                    )
+                                ],
+                                usage=SimpleNamespace(completion_tokens=10, total_tokens=40),
+                            )
+                        )
+                    )
+                )
+            )
+            unverified = engine.query("What is the CEO's home address?")
+            self.assertEqual(unverified["status"], "no_evidence")
+            self.assertEqual(unverified["citations"], [])
+            self.assertIn("I can’t verify that from the sources I found", unverified["answer"])
