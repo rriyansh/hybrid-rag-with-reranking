@@ -8,11 +8,12 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from fastapi.testclient import TestClient
+from openai import APIConnectionError
 from pypdf import PdfWriter
 
 from backend.core.memory import ConversationMemory
-from backend.core.rag_engine import HybridRAGEngine, PDFIndexError
-from backend.core.uploads import staged_pdf
+from backend.core.rag_engine import HybridRAGEngine, NO_EVIDENCE_MESSAGE, PDFIndexError
+from backend.core.uploads import staged_pdf, staged_upload
 
 
 with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}):
@@ -154,16 +155,13 @@ class WorkspaceAPITest(TestCase):
 
         self.engine.ingest_pdf.side_effect = flaky_ingest
 
-        # 1. First attempt fails; hash is not recorded so retry can succeed
         first = self.client.post("/upload", files={"file": ("retry.pdf", raw, "application/pdf")})
         self.assertEqual(first.status_code, 422)
 
-        # 2. Retry succeeds
         second = self.client.post("/upload", files={"file": ("retry.pdf", raw, "application/pdf")})
         self.assertEqual(second.status_code, 200)
         self.assertEqual(second.json()["status"], "indexed")
 
-        # 3. Duplicate content under a different filename returns skipped (not an error)
         dup_std = self.client.post("/upload", files={"file": ("retry-dup.pdf", raw, "application/pdf")})
         self.assertEqual(dup_std.status_code, 200)
         self.assertEqual(dup_std.json()["status"], "skipped")
@@ -172,3 +170,56 @@ class WorkspaceAPITest(TestCase):
         dup_stream = self.client.post("/stream/upload", files={"file": ("retry-dup.pdf", raw, "application/pdf")})
         self.assertEqual(dup_stream.status_code, 200)
         self.assertEqual([ev["step"] for ev in events(dup_stream)], ["INDEXING_SKIPPED", "DONE"])
+
+    def test_image_upload_validation_and_local_ocr_routing(self):
+        bad_png = {"file": ("diagram.png", b"not-a-png", "image/png")}
+        self.assertEqual(self.client.post("/upload", files=bad_png).status_code, 400)
+        self.engine.ingest_image.assert_not_called()
+
+        png_bytes = b"\x89PNG\r\n\x1a\nvalid-png-header"
+        with staged_upload("diagram.png", io.BytesIO(png_bytes)) as staged:
+            self.assertEqual(staged.kind, "image")
+            self.assertEqual(staged.sha256, hashlib.sha256(png_bytes).hexdigest())
+
+        def handle_image(path, callback=None, content_sha256=None, enable_ocr=True):
+            self.assertTrue(enable_ocr)
+            out = {
+                "status": "indexed",
+                "file": "diagram.png",
+                "source": "diagram.png",
+                "source_type": "image",
+                "source_id": f"img-{content_sha256[:12]}",
+                "sha256": content_sha256,
+            }
+            if callback:
+                callback({"step": "INDEXING_COMPLETE", "data": out})
+            return out
+
+        self.engine.ingest_image.side_effect = handle_image
+        res = self.client.post(
+            "/upload",
+            files={"file": ("diagram.png", png_bytes, "image/png")},
+            data={"enable_ocr": "true"},
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()["source_type"], "image")
+
+    def test_distinguishes_no_evidence_from_provider_error(self):
+        self.engine.query.return_value = {
+            "status": "no_evidence",
+            "answer": NO_EVIDENCE_MESSAGE,
+            "citations": [],
+        }
+        no_ev = self.client.post("/ask", data={"query": "Unmentioned metric"})
+        self.assertEqual(no_ev.status_code, 200)
+        self.assertEqual(no_ev.json()["status"], "no_evidence")
+        self.assertIn("I can’t verify that from the sources I found", no_ev.json()["answer"])
+
+        self.engine.query.side_effect = APIConnectionError(request=Mock())
+        prov_err_http = self.client.post("/ask", data={"query": "Anything"})
+        self.assertEqual(prov_err_http.status_code, 503)
+
+        prov_err_stream = self.client.post("/stream/ask", data={"query": "Anything"})
+        evs = events(prov_err_stream)
+        self.assertEqual([e["step"] for e in evs], ["ERROR", "FINAL_ANSWER"])
+        self.assertEqual(evs[0]["data"]["error_type"], "provider_error")
