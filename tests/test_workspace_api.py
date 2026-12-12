@@ -33,7 +33,11 @@ class WorkspaceAPITest(TestCase):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.workspace = Path(temp.name)
-        engine = Mock(indexed_files=[], chunks_store=[], llm_model="test", embedding_model="test")
+        engine = Mock(
+            indexed_files=[], chunks_store=[], source_records=[],
+            chat_provider="test", llm_model="test", embedding_provider="test",
+            embedding_model="test", vector_dimension=0,
+        )
         self.addCleanup(patch.stopall)
         patch.object(api, "engine", engine).start()
         patch.object(api, "memory", ConversationMemory(str(self.workspace / "history.json"))).start()
@@ -86,6 +90,24 @@ class WorkspaceAPITest(TestCase):
         engine.indexed_files = []
         with self.assertRaisesRegex(PDFIndexError, "No extractable text"):
             engine.ingest_pdf(str(blank))
+
+    def test_status_serializes_empty_and_indexed_sources(self):
+        fresh = self.client.get("/status")
+        self.assertEqual(fresh.status_code, 200)
+        self.assertEqual(fresh.json()["sources"], [])
+
+        record = {
+            "source_id": "doc-fixture",
+            "source": "guide.pdf",
+            "filename": "guide.pdf",
+            "sha256": None,
+            "source_type": "pdf",
+        }
+        self.engine.indexed_files = ["guide.pdf"]
+        self.engine.source_records = [record]
+        indexed = self.client.get("/status")
+        self.assertEqual(indexed.status_code, 200)
+        self.assertEqual(indexed.json()["sources"], [record])
 
     def test_busy_operation_does_not_allow_reset_or_queries(self):
         with api.operation:
