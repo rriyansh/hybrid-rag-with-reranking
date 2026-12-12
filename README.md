@@ -4,14 +4,41 @@ Ask questions about PDFs and get answers with filename and page citations. This 
 
 [Portfolio case study and motion preview](https://iamreyansh.online/projects/hybrid-rag-with-reranking) · [GitHub Actions](https://github.com/rriyansh/hybrid-rag-with-reranking/actions)
 
+## Architecture preview
+
+![PDF text or standalone image OCR is chunked and indexed. Semantic and keyword candidates join before reranking and source-grounded response generation.](docs/architecture.svg)
+
+<details>
+<summary>Expand the detailed workflow diagram</summary>
+
+```mermaid
+flowchart TD
+    A["Upload PDF or supported image"] --> B{"File type"}
+    B -->|"PDF"| C["Extract text and page references"]
+    B -->|"JPG or PNG"| D["Optional local image OCR"]
+    C --> E["Chunk text with source metadata"]
+    D --> E
+    E --> V["Embed passages into Qdrant"]
+    E --> K["Build the BM25 corpus"]
+    Q["User question"] --> S["Vector search"]
+    Q --> T["BM25 keyword search"]
+    V --> S
+    K --> T
+    S --> M["Fuse candidates"]
+    T --> M
+    M --> R{"Usable candidates?"}
+    R -->|"No"| N["Return no-evidence response"]
+    R -->|"Yes"| P["Rerank and select evidence"]
+    P --> F{"Enough evidence?"}
+    F -->|"Yes"| G["Generate answer with source citations"]
+    F -->|"No"| N
+```
+
+</details>
+
 ## Why use hybrid search and reranking?
 
 Vector search finds passages that mean something similar to the question. BM25 picks up exact terms, part numbers and names that an embedding search can miss. Reranking then scores the combined candidates against the question before the application sends selected evidence to the answer model.
-
-```text
-PDF page text or local JPG/PNG OCR → chunk with source metadata → Qdrant vectors + BM25
-Question → combine candidates → rerank → generate from selected passages → answer and sources
-```
 
 - **Index:** Manage the multi-file queue with progress and retry. The browser caps the queue at 1,000 files, not a recommended workload. Duplicate file content is detected before indexing. PDF processing preserves the original page; image-derived chunks are labeled as image sources.
 - **Retrieve and explain:** Inspect the indexing, retrieval, reranking and generation timings. The configured reranker/provider can fall back when unavailable. The application returns a no-evidence response when no usable passage is found.
@@ -31,6 +58,10 @@ python -m uvicorn backend.api:app --reload --host 127.0.0.1 --port 8000
 ```
 
 Open [http://127.0.0.1:8000](http://127.0.0.1:8000). FastAPI serves the frontend; no separate frontend server is required. For the documented Ollama defaults, start Ollama and provide the chat and embedding models named in [`.env.example`](.env.example). Reranker and tokenizer components may download resources on first use. Use test documents before indexing sensitive ones.
+
+## Preview and verify the retrieval path
+
+Index a small text-layer PDF with a distinctive answer and a known page number. Ask one question the PDF can answer, then ask one on an unrelated topic. Compare the answer's sources with the actual pages and inspect the trace. The unrelated question should produce the no-evidence path when no usable matching passage is found. To exercise image OCR separately, use an unambiguous JPG or PNG with non-sensitive printed text and check the OCR setup first.
 
 ## Stack and file map
 
