@@ -1,8 +1,38 @@
-# Hybrid RAG with Reranking
+# Hybrid RAG with Reranking for PDF Q&A
 
-Ask questions about PDFs and get answers with filename and page citations. This project combines semantic and keyword search, reranks the retrieved passages, and shows what happened at each stage in a browser workbench.
+Ask questions about PDFs and get answers with filename and page citations. This local web workbench combines dense vector search in Qdrant with BM25 keyword search, reranks the resulting passages, and shows each step in a live browser trace. It also supports optional local OCR for JPG/PNG images.
 
-## Tech stack
+[Portfolio case study and motion preview](https://iamreyansh.online/projects/hybrid-rag-with-reranking) · [GitHub Actions](https://github.com/rriyansh/hybrid-rag-with-reranking/actions)
+
+## Why use hybrid search and reranking?
+
+Vector search finds passages that mean something similar to the question. BM25 picks up exact terms, part numbers and names that an embedding search can miss. Reranking then scores the combined candidates against the question before the application sends selected evidence to the answer model.
+
+```text
+PDF page text or local JPG/PNG OCR → chunk with source metadata → Qdrant vectors + BM25
+Question → combine candidates → rerank → generate from selected passages → answer and sources
+```
+
+- **Index:** Manage the multi-file queue with progress and retry. The browser caps the queue at 1,000 files, not a recommended workload. Duplicate file content is detected before indexing. PDF processing preserves the original page; image-derived chunks are labeled as image sources.
+- **Retrieve and explain:** Inspect the indexing, retrieval, reranking and generation timings. The configured reranker/provider can fall back when unavailable. The application returns a no-evidence response when no usable passage is found.
+- **Choose the provider:** Ollama is the example default. LM Studio, OpenAI-compatible endpoints and a built-in fallback are supported by the configured provider registry. Keep all cloud keys unset and endpoints local to avoid a configured cloud fallback.
+- **Keep documents private:** OCR extracts text locally when an optional backend is installed. If you enable a hosted embedding or chat provider, it can receive extracted document text, prompts or retrieved excerpts; local OCR alone does not make the next stages private.
+
+## Run locally on macOS
+
+```bash
+git clone https://github.com/rriyansh/hybrid-rag-with-reranking.git
+cd hybrid-rag-with-reranking
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r backend/requirements.txt
+[ -f .env ] || cp .env.example .env
+python -m uvicorn backend.api:app --reload --host 127.0.0.1 --port 8000
+```
+
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000). FastAPI serves the frontend; no separate frontend server is required. For the documented Ollama defaults, start Ollama and provide the chat and embedding models named in [`.env.example`](.env.example). Reranker and tokenizer components may download resources on first use. Use test documents before indexing sensitive ones.
+
+## Stack and file map
 
 <p>
   <a href="https://www.python.org/"><img src="https://cdn.jsdelivr.net/gh/devicons/devicon@latest/icons/python/python-original.svg" alt="Python" title="Python" width="44" height="44"></a>
@@ -11,91 +41,25 @@ Ask questions about PDFs and get answers with filename and page citations. This 
   <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript"><img src="https://cdn.jsdelivr.net/gh/devicons/devicon@latest/icons/javascript/javascript-original.svg" alt="JavaScript" title="JavaScript" width="44" height="44"></a>
 </p>
 
-| Layer | Tools | What they do |
-| --- | --- | --- |
-| Web server | Python 3.12, FastAPI, Uvicorn | Serve the UI and stream indexing and search events |
-| PDF processing | pypdf, tiktoken | Extract page text and count tokens |
-| Dense retrieval | OpenAI embeddings, Qdrant | Find semantically similar passages in an in-memory vector index |
-| Keyword retrieval | BM25 via rank-bm25 | Find passages containing relevant words |
-| Reranking | [FlashRank](https://github.com/PrithivirajDamodaran/FlashRank) | Reorder the merged results by relevance to the question |
-| Answer generation | OpenAI chat model | Write an answer using the selected passages as evidence |
-| Frontend | HTML, CSS, JavaScript, optional Three.js | Manage the PDF queue, show answers and sources, and inspect the pipeline |
-
-## How it works
-
-```text
-PDFs -> Extract page text -> Split into overlapping passages
-                                       |
-                              +--------+--------+
-                              |                 |
-                         Qdrant vectors    BM25 keywords
-                              |                 |
-                              +--------+--------+
-                                       |
-Question ------------------------> Merge matches
-                                       |
-                              FlashRank reranking
-                                       |
-                         Top passages -> OpenAI answer
-                                       |
-                            Answer + filename/page sources
-```
-
-1. **Index documents.** Select or drop up to 10 PDFs, then click **Index queue**. Files process one at a time, with individual progress and retry controls. The backend extracts text and records the filename and page for each passage.
-2. **Retrieve candidates.** The question runs through semantic search in Qdrant and keyword search in BM25. Combining both helps when a question uses different wording from the document or contains a term that needs an exact match.
-3. **Rerank and answer.** FlashRank reorders the merged candidates. The strongest passages go to the chat model with their source labels. If no passages are retrieved, the app reports that instead of generating an answer.
-4. **Review the evidence.** The UI lists unique source pages and lets you copy the answer with its citations. Expand the pipeline trace to inspect indexing, retrieval, reranking, and generation timings.
-
-## Run locally on macOS
-
-From Terminal:
-
-```bash
-git clone https://github.com/rriyansh/hybrid-rag-with-reranking.git
-cd hybrid-rag-with-reranking
-```
-
-If the repo is already cloned, open its folder and skip the clone step. Set up Python and install the dependencies:
-
-```bash
-[ -d .venv ] || python3.12 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r backend/requirements.txt
-[ -f .env ] || cp .env.example .env
-```
-
-Open `.env` locally and set `OPENAI_API_KEY`. Never commit a real key.
-
-```bash
-python -m uvicorn backend.api:app --reload --port 8000
-```
-
-After **Application startup complete**, open [http://127.0.0.1:8000](http://127.0.0.1:8000). FastAPI serves both the UI and the backend; there is no separate frontend server. The first run may download the reranker and tokenizer data.
-
-## Project layout
-
-| Path | Responsibility |
+| Layer | Source |
 | --- | --- |
-| `backend/api.py` | HTTP endpoints, server-sent events, and workspace operations |
-| `backend/core/rag_engine.py` | PDF indexing, hybrid retrieval, reranking, and answers |
-| `backend/core/retrieval.py` | Unicode-aware keyword tokenization and BM25 matching |
-| `backend/core/uploads.py` | PDF validation and temporary file staging |
-| `backend/core/memory.py` | Local chat history and bounded follow-up context |
-| `frontend/index.html` | Responsive PDF and Q&A workbench |
-| `tests/` | Regression tests for retrieval, uploads, API behavior, and memory |
+| FastAPI and server-sent events | [`backend/api.py`](backend/api.py) |
+| pypdf, tiktoken, Qdrant and indexing | [`backend/core/rag_engine.py`](backend/core/rag_engine.py) |
+| Unicode-aware BM25 | [`backend/core/retrieval.py`](backend/core/retrieval.py) |
+| Provider and embedding fallback | [`backend/core/providers.py`](backend/core/providers.py) |
+| FlashRank and fallback reranking | [`backend/core/reranker.py`](backend/core/reranker.py) |
+| Optional local OCR | [`backend/core/ocr.py`](backend/core/ocr.py) |
+| HTML, CSS and JavaScript workbench | [`frontend/index.html`](frontend/index.html) |
 
-## Verification
+## Verification and boundaries
 
 ```bash
 python -m unittest discover -s tests -v
 python scripts/check_frontend.py   # Requires Node.js
 ```
 
-[GitHub Actions](https://github.com/rriyansh/hybrid-rag-with-reranking/actions/runs/47859897218) passed 15 Python tests and the embedded JavaScript syntax check. The Python tests do not require an OpenAI API key.
+The [latest workflow result for the application revision reviewed here](https://github.com/rriyansh/hybrid-rag-with-reranking/actions/runs/48812892519) did **not** pass. The run reports two errors in the workspace API test fixture; the JavaScript check was skipped after the Python failure. The portfolio preview is not evidence of live model calls or OCR performance.
 
-## Limits and privacy
-
-- Text-based PDFs only, up to 20 MiB and 200 pages per file. OCR scanned documents before uploading.
-- The index is in memory and clears when the server restarts. New PDF uploads are staged temporarily and removed after processing. Chat history is stored locally as JSON.
-- PDF text is sent to OpenAI for embeddings. Questions and selected context are sent for answer generation. Use only documents you are allowed to send to the provider.
-- This is a localhost prototype, not an authenticated multi-user service. Do not expose it directly to the internet.
+- PDFs are capped at 20 MiB, 200 pages and 3,000 chunks per upload. Scanned PDFs need a text layer before upload; optional OCR here is for supported standalone images.
+- The app can use persistent local Qdrant storage as configured, with in-memory fallback. Check startup storage mode if you need data retained across restarts.
+- This is a localhost prototype, not an authenticated multi-user service. Do not expose it directly to the Internet.
