@@ -57,7 +57,14 @@ python -m pip install -r backend/requirements.txt
 python -m uvicorn backend.api:app --reload --host 127.0.0.1 --port 8000
 ```
 
-Open [http://127.0.0.1:8000](http://127.0.0.1:8000). FastAPI serves the frontend; no separate frontend server is required. For the documented Ollama defaults, start Ollama and provide the chat and embedding models named in [`.env.example`](.env.example). Reranker and tokenizer components may download resources on first use. Use test documents before indexing sensitive ones.
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000). FastAPI serves the frontend; no separate frontend server is required. For the documented Ollama defaults, start Ollama and provide the chat and embedding models named in [`.env.example`](.env.example). With the example defaults, pull the models before starting FastAPI:
+
+```sh
+ollama pull llama3.2
+ollama pull nomic-embed-text
+```
+
+Reranker and tokenizer components may download resources on first use. Use test documents before indexing sensitive ones.
 
 ## Preview and verify the retrieval path
 
@@ -89,7 +96,7 @@ python -m unittest discover -s tests -v
 python scripts/check_frontend.py   # Requires Node.js
 ```
 
-The [latest workflow result for the application revision reviewed here](https://github.com/rriyansh/hybrid-rag-with-reranking/actions/runs/48812892519) did **not** pass. The run reports two errors in the workspace API test fixture; the JavaScript check was skipped after the Python failure. The portfolio preview is not evidence of live model calls or OCR performance.
+[GitHub Actions](.github/workflows/verify.yml) runs separate Python and browser-script checks. The JavaScript check validates syntax, not the rendered UI. Provider and OCR integrations depend on local configuration; neither CI nor the portfolio preview establishes live model or OCR performance.
 
 - PDFs are capped at 20 MiB, 200 pages and 3,000 chunks per upload. Scanned PDFs need a text layer before upload; optional OCR here is for supported standalone images.
 - The app can use persistent local Qdrant storage as configured, with in-memory fallback. Check startup storage mode if you need data retained across restarts.
